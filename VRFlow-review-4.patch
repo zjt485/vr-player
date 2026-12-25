@@ -1,0 +1,59 @@
+--- a/js/main.js
++++ b/js/main.js
+@@ -1539,7 +1539,9 @@
+         this.applyLoadedRecord(record);
+         await this.startWithLoadedRecord(generation, record, { fromResume: issue.fromResume });
+       } else {
+-        await this.startWithLoadedRecord(generation, this.currentRecord, { fromResume: issue.fromResume });
++        await this.startWithLoadedRecord(generation, this.currentRecord, {
++          fromResume: issue.fromResume, startAt: issue.startAt, explicitRestart: issue.explicitRestart,
++        });
+       }
+     } finally {
+       if (generation === this.currentGeneration && this.playerActive
+@@ -2436,6 +2438,9 @@
+       && !this.renderer?.contextLost) {
+       this.startPipeline();
+       this.scheduler.requestCapture();
++      if (this.formalStartPending && !this.firstFrameStalled && !this.userPausedBeforeStart) {
++        this.scheduleFirstFrameStallCheck(this.currentGeneration);
++      }
+     }
+     this.updatePlaybackUi();
+     this.revealControls();
+--- a/js/storage.js
++++ b/js/storage.js
+@@ -245,13 +245,18 @@
+   }
+ 
+   async getRecord(id) {
++    let db;
+     try {
+-      const db = await this.open();
++      db = await this.open();
+       const tx = db.transaction(RECORD_STORE, 'readonly');
+       const record = await requestToPromise(tx.objectStore(RECORD_STORE).get(id));
+       return sanitizeRecord(record);
+     } catch (error) {
+       this.lastError = error;
++      if (error?.name === 'InvalidStateError' && db && this.db === db) {
++        db.close();
++        this.db = null;
++      }
+       // A failed read is not the same as "this file has no record". Callers
+       // must be able to keep the old record and the mute-safe startup state.
+       throw error;
+--- a/css/style.css
++++ b/css/style.css
+@@ -1616,6 +1616,11 @@
+   flex: 1;
+ }
+ 
++.record-issue-dialog {
++  overflow-y: auto;
++  overflow-wrap: anywhere;
++}
++
+ .record-issue-actions {
+   flex-wrap: wrap;
+ }
