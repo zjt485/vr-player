@@ -16,6 +16,7 @@ uniform int uEye;           // 0 left, 1 right
 uniform int uViewMode;      // 0 rectilinear, 1 cylindrical, 2 raw, 3 panini, 4 stereographic
 uniform vec2 uViewParams;   // x = paniniD [0..2], y = paniniSqueeze [0..1]
 uniform vec4 uLens;         // cx, cy, radius, half-FOV in radians
+uniform vec2 uLensExtra;    // x = fisheye model (0 equi, 1 equisolid, 2 stereo, 3 ortho), y = lensCrop [0.2..1]
 uniform vec3 uCalibration;  // offset x, offset y, rotation in radians
 
 const float PI = 3.141592653589793;
@@ -156,15 +157,35 @@ bool projectToEye(vec3 d, float eyeAspect, out vec2 uv) {
     return true;
   }
 
-  // Equidistant fisheye: angle from the optical axis divided by half-FOV.
+  // Input fisheye lens models:
+  //   0 = equidistant (r ~ theta)
+  //   1 = equisolid   (r ~ sin(theta / 2))
+  //   2 = stereographic (r ~ tan(theta / 2))
+  //   3 = orthographic  (r ~ sin(theta), max half-FOV pi/2)
+  int lensModel = int(uLensExtra.x + 0.5);
+  float crop = clamp(uLensExtra.y, 0.2, 1.0);
+  float halfFov = lensModel == 3 ? min(uLens.w, HALF_PI) : uLens.w;
   float theta = acos(clamp(-d.z, -1.0, 1.0));
-  if (theta > uLens.w + 1e-5) return false;
+  if (theta > halfFov + 1e-5) return false;
   if (theta < 1e-5) {
     uv = uLens.xy;
     return true;
   }
   float sinTheta = sqrt(max(0.0, 1.0 - d.z * d.z));
-  float radial = clamp(theta / uLens.w, 0.0, 1.0);
+  float radial;
+  if (lensModel == 1) {
+    radial = sin(theta * 0.5) / max(sin(halfFov * 0.5), 1e-6);
+  } else if (lensModel == 2) {
+    float clampedHalf = min(halfFov, PI * 0.95);
+    if (theta > clampedHalf + 1e-5) return false;
+    radial = tan(theta * 0.5) / max(tan(clampedHalf * 0.5), 1e-6);
+  } else if (lensModel == 3) {
+    radial = sin(theta) / max(sin(halfFov), 1e-6);
+  } else {
+    radial = theta / max(halfFov, 1e-6);
+  }
+  if (radial > crop + 1e-5) return false;
+  radial = clamp(radial, 0.0, 1.0);
   uv = vec2(
     uLens.x + 0.5 * uLens.z * radial * (d.x / sinTheta) / eyeAspect,
     uLens.y - 0.5 * uLens.z * radial * (d.y / sinTheta)

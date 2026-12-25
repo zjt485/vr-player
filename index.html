@@ -309,7 +309,17 @@
 
             <section class="setting-section" aria-labelledby="calibrationSectionTitle">
               <h3 id="calibrationSectionTitle">镜头与画面校准</h3>
+              <p id="eyeCalibNote" class="storage-state">当前校准眼别：左眼（切换眼别后可分别微调并逐片保存）</p>
               <div id="lensGroup" class="lens-group">
+                <label class="field-row" for="lensModelSelect">
+                  <span>鱼眼镜头模型</span>
+                  <select id="lensModelSelect">
+                    <option value="equidistant" selected>等距鱼眼（Equidistant）</option>
+                    <option value="equisolid">等立体角鱼眼（Equisolid）</option>
+                    <option value="stereographic">立体鱼眼（Stereographic）</option>
+                    <option value="orthographic">正交鱼眼（Orthographic）</option>
+                  </select>
+                </label>
                 <label class="range-field" for="lensFovRange">
                   <span class="range-label"><span>鱼眼镜头视场角</span><output id="lensFovValue">180°</output></span>
                   <input id="lensFovRange" type="range" min="60" max="220" step="1" value="180" aria-label="鱼眼镜头视场角">
@@ -328,7 +338,19 @@
                   <span class="range-label"><span>有效半径（× 半眼高）</span><output id="lensRadiusValue">1.00</output></span>
                   <input id="lensRadiusRange" type="range" min="0.2" max="1.5" step="0.01" value="1" aria-label="鱼眼有效半径">
                 </label>
-                <button id="fisheyePresetBtn" class="secondary-button full-width" type="button">恢复 180° 与居中圆形标定</button>
+                <label class="range-field" for="lensCropRange">
+                  <span class="range-label"><span>有效裁剪范围</span><output id="lensCropValue">1.00</output></span>
+                  <input id="lensCropRange" type="range" min="0.2" max="1" step="0.01" value="1" aria-label="鱼眼有效裁剪范围">
+                </label>
+                <div class="button-row">
+                  <button id="autoCalibBtn" class="secondary-button" type="button">分析镜头圆域</button>
+                  <button id="fisheyePresetBtn" class="secondary-button" type="button">恢复默认标定</button>
+                </div>
+                <p id="autoCalibResult" class="field-help" hidden></p>
+                <div id="autoCalibActions" class="button-row" hidden>
+                  <button id="applyAutoCalibBtn" class="secondary-button" type="button">应用校准建议</button>
+                  <button id="undoAutoCalibBtn" class="secondary-button" type="button">撤销</button>
+                </div>
               </div>
               <label class="range-field" for="offsetXRange">
                 <span class="range-label"><span>画面偏移 X（向右为正）</span><output id="offsetXValue">0.00</output></span>
@@ -342,6 +364,7 @@
                 <span class="range-label"><span>画面旋转</span><output id="imageRotationValue">0°</output></span>
                 <input id="imageRotationRange" type="range" min="-180" max="180" step="1" value="0" aria-label="画面旋转">
               </label>
+              <button id="copyEyeCalibBtn" class="secondary-button full-width" type="button">复制当前眼校准到另一眼</button>
               <label class="range-field" for="sensitivityRange">
                 <span class="range-label"><span>手势灵敏度</span><output id="sensitivityValue">1.00×</output></span>
                 <input id="sensitivityRange" type="range" min="0.3" max="2.5" step="0.05" value="1" aria-label="手势灵敏度">

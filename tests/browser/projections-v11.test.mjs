@@ -96,6 +96,48 @@ test('GPU shader matches CPU reference for General Panini (d=0/1/1.5 + squeeze) 
       assert.equal(await page.locator('#fovMinimapWrap').isHidden(), false);
       assert.match(await page.locator('#fovMinimapLabel').textContent(), /覆盖 \d+%/);
 
+      // Stage 4: GPU vs CPU parity for all 4 fisheye models, lensCrop, and per-eye calibration.
+      await openFixture(page, fixturePath('fisheye180.mp4'), { trigger: '#switchBtn' });
+      await page.waitForFunction(() => !window.__vrflowApp.formalStartPending);
+      await seekToPaused(page, 0.5);
+      for (const lensModel of ['equidistant', 'equisolid', 'stereographic', 'orthographic']) {
+        await page.evaluate((model) => {
+          const a = window.__vrflowApp;
+          a.applyConfigPatch({
+            projection: 'fisheye', layout: 'mono', eye: 'left', viewMode: 'rectilinear',
+            hfov: 100, lensModel: model, lensFov: 180, lensCenterX: 0.5, lensCenterY: 0.5, lensRadius: 1, lensCrop: 0.9,
+          });
+          a.snapSmoothToState();
+          a.syncRenderParams();
+          a.renderNow(performance.now());
+        }, lensModel);
+        await page.waitForTimeout(40);
+        const checks = await getReferenceChecks(page, samplePts);
+        assertChecksClose(assert, checks, 12);
+      }
+
+      // Independent per-eye calibration: edit left eye, switch to right, edit right, switch back to left.
+      await page.evaluate(() => {
+        const a = window.__vrflowApp;
+        a.applyConfigPatch({ eye: 'left', lensCenterX: 0.44, offsetX: 0.05 });
+        a.applyConfigPatch({ eye: 'right' });
+        a.applyConfigPatch({ lensCenterX: 0.56, offsetX: -0.04 });
+        a.applyConfigPatch({ eye: 'left' });
+      });
+      const restoredLeft = await page.evaluate(() => [window.__vrflowApp.state.lensCenterX, window.__vrflowApp.state.offsetX]);
+      assert.deepEqual(restoredLeft, [0.44, 0.05]);
+      await page.evaluate(() => window.__vrflowApp.applyConfigPatch({ eye: 'right' }));
+      const restoredRight = await page.evaluate(() => [window.__vrflowApp.state.lensCenterX, window.__vrflowApp.state.offsetX]);
+      assert.deepEqual(restoredRight, [0.56, -0.04]);
+
+      // Semi-automatic border analysis runs on demand from settings and displays confidence.
+      await page.evaluate(() => window.__vrflowApp.openSettings());
+      await page.waitForTimeout(100);
+      await page.locator('#autoCalibBtn').click();
+      assert.equal(await page.evaluate(() => window.__vrflowApp.dom.autoCalibResult.hidden), false);
+      assert.match(await page.locator('#autoCalibResult').textContent(), /置信度/);
+      await page.evaluate(() => window.__vrflowApp.closeSettings());
+
       assert.deepEqual(pageErrors, []);
     } finally {
       await context.close();

@@ -4,6 +4,8 @@ import {
   DB_NAME,
   DB_VERSION,
   DEFAULT_STATE,
+  EYE_CALIB_KEYS,
+  FISHEYE_MODEL_LABELS,
   FRAMING_LABELS,
   LAYOUT_LABELS,
   PERSISTED_CONFIG_KEYS,
@@ -115,13 +117,36 @@ export function sanitizeConfig(candidate) {
   config.yaw = normalizeYaw(numeric(source.yaw, config.yaw, -100000, 100000));
   config.pitch = numeric(source.pitch, config.pitch, -90, 90);
   config.roll = normalizeYaw(numeric(source.roll, config.roll, -100000, 100000));
+  if (Object.hasOwn(FISHEYE_MODEL_LABELS, source.lensModel)) config.lensModel = source.lensModel;
   config.lensFov = numeric(source.lensFov, config.lensFov, 60, 220);
   config.lensCenterX = numeric(source.lensCenterX, config.lensCenterX, 0, 1);
   config.lensCenterY = numeric(source.lensCenterY, config.lensCenterY, 0, 1);
   config.lensRadius = numeric(source.lensRadius, config.lensRadius, 0.2, 1.5);
+  config.lensCrop = numeric(source.lensCrop, config.lensCrop, 0.2, 1);
   config.offsetX = numeric(source.offsetX, config.offsetX, -0.25, 0.25);
   config.offsetY = numeric(source.offsetY, config.offsetY, -0.25, 0.25);
   config.imageRotation = normalizeYaw(numeric(source.imageRotation, config.imageRotation, -100000, 100000));
+  if (source.eyeCalib && typeof source.eyeCalib === 'object') {
+    const cleanEye = {};
+    for (const side of ['left', 'right']) {
+      const slot = source.eyeCalib[side];
+      if (!slot || typeof slot !== 'object') continue;
+      const entry = {};
+      if (Object.hasOwn(FISHEYE_MODEL_LABELS, slot.lensModel)) entry.lensModel = slot.lensModel;
+      entry.lensFov = numeric(slot.lensFov, DEFAULT_STATE.lensFov, 60, 220);
+      entry.lensCenterX = numeric(slot.lensCenterX, DEFAULT_STATE.lensCenterX, 0, 1);
+      entry.lensCenterY = numeric(slot.lensCenterY, DEFAULT_STATE.lensCenterY, 0, 1);
+      entry.lensRadius = numeric(slot.lensRadius, DEFAULT_STATE.lensRadius, 0.2, 1.5);
+      entry.lensCrop = numeric(slot.lensCrop, DEFAULT_STATE.lensCrop, 0.2, 1);
+      entry.offsetX = numeric(slot.offsetX, DEFAULT_STATE.offsetX, -0.25, 0.25);
+      entry.offsetY = numeric(slot.offsetY, DEFAULT_STATE.offsetY, -0.25, 0.25);
+      entry.imageRotation = normalizeYaw(numeric(slot.imageRotation, DEFAULT_STATE.imageRotation, -100000, 100000));
+      cleanEye[side] = entry;
+    }
+    config.eyeCalib = Object.keys(cleanEye).length ? cleanEye : null;
+  } else {
+    config.eyeCalib = null;
+  }
   config.sensitivity = numeric(source.sensitivity, config.sensitivity, 0.3, 2.5);
 
   for (const key of ['loop', 'abEnabled', 'vr180Limit', 'viewLocked', 'muted']) {

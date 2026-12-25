@@ -4,7 +4,9 @@ import {
   AUTO_QUALITY_STEPS,
   DEFAULT_STATE,
   DEG2RAD,
+  EYE_CALIB_KEYS,
   EYE_CODES,
+  FISHEYE_MODEL_CODES,
   LAYOUT_CODES,
   LAYOUT_LABELS,
   PLAYBACK_RATES,
@@ -41,6 +43,7 @@ import { Renderer } from './renderer.js';
 import { FrameScheduler, MediaPlayer } from './player.js';
 import { GestureController } from './gestures.js';
 import { probeMp4 } from './mp4probe.js';
+import { estimateLensCalibrationFromVideo } from './calibration.js';
 
 const ELEMENT_IDS = [
   'homeView', 'openVideoHome', 'resumeCard', 'resumeName', 'resumeMeta', 'resumeBtn',
@@ -60,9 +63,11 @@ const ELEMENT_IDS = [
   'applySuggestionBtn', 'projectionSelect', 'layoutSelect', 'viewModeSelect',
   'paniniGroup', 'paniniDRange', 'paniniDValue', 'paniniSqueezeRange', 'paniniSqueezeValue',
   'hfovRange', 'hfovValue', 'yawRange', 'yawValue', 'pitchRange', 'pitchValue',
-  'rollRange', 'rollValue', 'lensGroup', 'lensFovRange', 'lensFovValue',
+  'rollRange', 'rollValue', 'lensGroup', 'eyeCalibNote', 'lensModelSelect', 'lensFovRange', 'lensFovValue',
   'lensCenterXRange', 'lensCenterXValue', 'lensCenterYRange', 'lensCenterYValue',
-  'lensRadiusRange', 'lensRadiusValue', 'fisheyePresetBtn', 'offsetXRange',
+  'lensRadiusRange', 'lensRadiusValue', 'lensCropRange', 'lensCropValue',
+  'autoCalibBtn', 'autoCalibResult', 'autoCalibActions', 'applyAutoCalibBtn', 'undoAutoCalibBtn',
+  'fisheyePresetBtn', 'copyEyeCalibBtn', 'offsetXRange',
   'offsetXValue', 'offsetYRange', 'offsetYValue', 'imageRotationRange',
   'imageRotationValue', 'sensitivityRange', 'sensitivityValue', 'viewLockedToggle',
   'vr180LimitToggle', 'aspectSelect', 'qualitySelect', 'loopToggle', 'debugToggle',
@@ -173,6 +178,8 @@ class VrFlowApp {
     this.dragTarget = null;
     this.beforeCinema = null;
     this.beforeRawView = null;
+    this.pendingAutoCalib = null;
+    this.beforeAutoCalib = null;
     this.minimapVisible = false;
     this.dragDepth = 0;
     this.autosaveSuppressed = false;
@@ -428,18 +435,28 @@ class VrFlowApp {
     d.rollRange.addEventListener('input', () => this.setView({ roll: Number(d.rollRange.value) }, { immediate: true }));
     this.bindNumericRange('paniniDRange', 'paniniD');
     this.bindNumericRange('paniniSqueezeRange', 'paniniSqueeze');
+    d.lensModelSelect?.addEventListener('change', () => {
+      this.applyConfigPatch({ lensModel: d.lensModelSelect.value });
+    });
     this.bindNumericRange('lensFovRange', 'lensFov');
     this.bindNumericRange('lensCenterXRange', 'lensCenterX');
     this.bindNumericRange('lensCenterYRange', 'lensCenterY');
     this.bindNumericRange('lensRadiusRange', 'lensRadius');
+    this.bindNumericRange('lensCropRange', 'lensCrop');
     this.bindNumericRange('offsetXRange', 'offsetX');
     this.bindNumericRange('offsetYRange', 'offsetY');
     this.bindNumericRange('imageRotationRange', 'imageRotation');
     this.bindNumericRange('sensitivityRange', 'sensitivity');
     d.fisheyePresetBtn.addEventListener('click', () => {
-      this.applyConfigPatch({ lensFov: 180, lensCenterX: 0.5, lensCenterY: 0.5, lensRadius: 1 });
+      this.applyConfigPatch({
+        lensModel: 'equidistant', lensFov: 180, lensCenterX: 0.5, lensCenterY: 0.5, lensRadius: 1, lensCrop: 1,
+      });
       this.showToast('鱼眼已恢复 180° 居中圆形标定');
     });
+    d.autoCalibBtn?.addEventListener('click', () => this.runAutoLensCalibration());
+    d.applyAutoCalibBtn?.addEventListener('click', () => this.applyPendingAutoCalib());
+    d.undoAutoCalibBtn?.addEventListener('click', () => this.undoAutoCalib());
+    d.copyEyeCalibBtn?.addEventListener('click', () => this.copyCurrentEyeCalibToOther());
     d.applySuggestionBtn.addEventListener('click', () => this.applyDetectionSuggestion());
 
     d.viewLockedToggle.addEventListener('change', () => {
@@ -648,6 +665,8 @@ class VrFlowApp {
     target.lensCenterY = s.lensCenterY;
     target.lensRadius = s.lensRadius;
     target.lensHalfFov = s.lensFov * DEG2RAD / 2;
+    target.lensModel = FISHEYE_MODEL_CODES[s.lensModel] ?? 0;
+    target.lensCrop = s.lensCrop ?? 1;
     target.offsetX = s.offsetX;
     target.offsetY = s.offsetY;
     target.imageRotation = s.imageRotation * DEG2RAD;
@@ -755,8 +774,90 @@ class VrFlowApp {
     this.scheduleSave('view');
   }
 
+  extractEyeCalib(source = this.state) {
+    const out = {};
+    for (const key of EYE_CALIB_KEYS) out[key] = source[key];
+    return out;
+  }
+
+  runAutoLensCalibration() {
+    if (!this.playerActive || this.loading || this.errorActive) return;
+    const rect = getEyeRect(this.state.layout, this.state.eye);
+    const estimate = estimateLensCalibrationFromVideo(this.dom.video, rect);
+    const resEl = this.dom.autoCalibResult;
+    const actionsEl = this.dom.autoCalibActions;
+    if (!estimate.ok) {
+      this.pendingAutoCalib = null;
+      if (resEl) {
+        resEl.textContent = estimate.reason || '分析失败';
+        resEl.hidden = false;
+      }
+      if (actionsEl) actionsEl.hidden = true;
+      return;
+    }
+    this.pendingAutoCalib = estimate;
+    if (resEl) {
+      resEl.textContent = `估计圆心 (${estimate.lensCenterX.toFixed(2)}, ${estimate.lensCenterY.toFixed(2)}) · 半径 ${estimate.lensRadius.toFixed(2)} · 置信度 ${Math.round(estimate.confidence * 100)}%。${estimate.note}`;
+      resEl.hidden = false;
+    }
+    if (actionsEl) actionsEl.hidden = false;
+  }
+
+  applyPendingAutoCalib() {
+    const est = this.pendingAutoCalib;
+    if (!est) return;
+    this.beforeAutoCalib = this.extractEyeCalib(this.state);
+    this.applyConfigPatch({
+      lensCenterX: est.lensCenterX,
+      lensCenterY: est.lensCenterY,
+      lensRadius: est.lensRadius,
+    });
+    this.showToast('已应用镜头圆域校准，可手动微调或撤销');
+  }
+
+  undoAutoCalib() {
+    if (!this.beforeAutoCalib) return;
+    const restore = this.beforeAutoCalib;
+    this.beforeAutoCalib = null;
+    this.applyConfigPatch(restore);
+    this.showToast('已撤销自动校准');
+  }
+
+  copyCurrentEyeCalibToOther() {
+    const cur = this.state.eye;
+    const other = cur === 'right' ? 'left' : 'right';
+    const currentCalib = this.extractEyeCalib(this.state);
+    const nextEyeCalib = { ...(this.state.eyeCalib || {}), [cur]: currentCalib, [other]: { ...currentCalib } };
+    this.applyConfigPatch({ eyeCalib: nextEyeCalib });
+    this.showToast(`已将${cur === 'left' ? '左眼' : '右眼'}校准复制到${other === 'left' ? '左眼' : '右眼'}`);
+  }
+
   applyConfigPatch(patch, { fromCinemaPreset = false } = {}) {
-    const next = sanitizeConfig({ ...this.state, ...patch });
+    const prevEye = this.state.eye;
+    const nextEye = patch.eye === 'left' || patch.eye === 'right' ? patch.eye : prevEye;
+    const effectivePatch = { ...patch };
+    const touchedCalib = EYE_CALIB_KEYS.some((k) => Object.hasOwn(patch, k));
+    if (nextEye !== prevEye && !Object.hasOwn(patch, 'eyeCalib')) {
+      const existingMap = this.state.eyeCalib ? { ...this.state.eyeCalib } : null;
+      if (existingMap) {
+        existingMap[prevEye] = this.extractEyeCalib(this.state);
+        if (existingMap[nextEye]) {
+          for (const key of EYE_CALIB_KEYS) {
+            if (!Object.hasOwn(effectivePatch, key)) effectivePatch[key] = existingMap[nextEye][key];
+          }
+        }
+        effectivePatch.eyeCalib = existingMap;
+      }
+    } else if (touchedCalib && !Object.hasOwn(patch, 'eyeCalib')) {
+      const existingMap = this.state.eyeCalib ? { ...this.state.eyeCalib } : {};
+      const updatedEye = { ...this.extractEyeCalib(this.state) };
+      for (const key of EYE_CALIB_KEYS) {
+        if (Object.hasOwn(effectivePatch, key)) updatedEye[key] = effectivePatch[key];
+      }
+      existingMap[nextEye] = updatedEye;
+      effectivePatch.eyeCalib = existingMap;
+    }
+    const next = sanitizeConfig({ ...this.state, ...effectivePatch });
     const view = normalizeView(next, this.currentAspect());
     next.hfov = view.hfov;
     next.yaw = view.yaw;
@@ -1018,6 +1119,10 @@ class VrFlowApp {
     d.speedSelect.value = String(s.playbackRate);
     d.debugToggle.checked = this.debugVisible();
 
+    if (d.eyeCalibNote) {
+      d.eyeCalibNote.textContent = `当前校准眼别：${s.eye === 'right' ? '右眼' : '左眼'}（左右眼可分别微调并逐片保存）`;
+    }
+    if (d.lensModelSelect) d.lensModelSelect.value = s.lensModel || 'equidistant';
     d.lensFovRange.value = String(s.lensFov);
     d.lensFovValue.textContent = `${Math.round(s.lensFov)}°`;
     d.lensCenterXRange.value = String(s.lensCenterX);
@@ -1026,6 +1131,8 @@ class VrFlowApp {
     d.lensCenterYValue.textContent = s.lensCenterY.toFixed(2);
     d.lensRadiusRange.value = String(s.lensRadius);
     d.lensRadiusValue.textContent = s.lensRadius.toFixed(2);
+    if (d.lensCropRange) d.lensCropRange.value = String(s.lensCrop ?? 1);
+    if (d.lensCropValue) d.lensCropValue.textContent = (s.lensCrop ?? 1).toFixed(2);
     d.offsetXRange.value = String(s.offsetX);
     d.offsetXValue.textContent = s.offsetX.toFixed(2);
     d.offsetYRange.value = String(s.offsetY);
@@ -1522,6 +1629,10 @@ class VrFlowApp {
     this.gestures?.reset();
     this.clearCinemaPreset();
     this.beforeRawView = null;
+    this.pendingAutoCalib = null;
+    this.beforeAutoCalib = null;
+    if (this.dom.autoCalibResult) this.dom.autoCalibResult.hidden = true;
+    if (this.dom.autoCalibActions) this.dom.autoCalibActions.hidden = true;
     this.lastAutoSaveAt = 0;
     this.autoStep = 2;
     this.governor = new AutoQualityGovernor(2);

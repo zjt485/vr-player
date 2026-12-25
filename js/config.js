@@ -16,13 +16,16 @@ export const DEFAULT_STATE = Object.freeze({
   yaw: 0,
   pitch: 0,
   roll: 0,
+  lensModel: 'equidistant',
   lensFov: 180,
   lensCenterX: 0.5,
   lensCenterY: 0.5,
   lensRadius: 1,
+  lensCrop: 1,
   offsetX: 0,
   offsetY: 0,
   imageRotation: 0,
+  eyeCalib: null,
   sensitivity: 1,
   aspectMode: 'adaptive',
   framingMode: 'smart',
@@ -93,6 +96,22 @@ export const QUALITY_LABELS = Object.freeze({
 });
 
 export const PROJECTION_CODES = Object.freeze({ flat: 0, vr180: 1, vr360: 2, fisheye: 3 });
+export const FISHEYE_MODEL_LABELS = Object.freeze({
+  equidistant: '等距鱼眼（Equidistant）',
+  equisolid: '等立体角鱼眼（Equisolid）',
+  stereographic: '立体鱼眼（Stereographic）',
+  orthographic: '正交鱼眼（Orthographic）',
+});
+export const FISHEYE_MODEL_CODES = Object.freeze({
+  equidistant: 0,
+  equisolid: 1,
+  stereographic: 2,
+  orthographic: 3,
+});
+export const EYE_CALIB_KEYS = Object.freeze([
+  'lensModel', 'lensFov', 'lensCenterX', 'lensCenterY', 'lensRadius',
+  'lensCrop', 'offsetX', 'offsetY', 'imageRotation',
+]);
 export const LAYOUT_CODES = Object.freeze({ mono: 0, 'sbs-lr': 1, 'sbs-rl': 2, tb: 3, bt: 4 });
 export const VIEW_MODE_CODES = Object.freeze({
   rectilinear: 0,
@@ -109,8 +128,9 @@ export const AUTO_QUALITY_STEPS = Object.freeze(['smooth', 'standard', 'hd', 'ul
 export const PERSISTED_CONFIG_KEYS = Object.freeze([
   'projection', 'layout', 'eye', 'viewMode', 'paniniD', 'paniniSqueeze',
   'hfov', 'yaw', 'pitch', 'roll',
-  'lensFov', 'lensCenterX', 'lensCenterY', 'lensRadius', 'offsetX', 'offsetY',
-  'imageRotation', 'sensitivity', 'aspectMode', 'framingMode', 'quality', 'loop', 'abA', 'abB',
+  'lensModel', 'lensFov', 'lensCenterX', 'lensCenterY', 'lensRadius', 'lensCrop',
+  'offsetX', 'offsetY', 'imageRotation', 'eyeCalib', 'sensitivity', 'aspectMode', 'framingMode',
+  'quality', 'loop', 'abA', 'abB',
   'abEnabled', 'vr180Limit', 'viewLocked', 'muted', 'playbackRate',
 ]);
 

@@ -62,18 +62,36 @@ export function projectDirectionToEye(direction, config, eyeAspect) {
   }
 
   if (projection === 'fisheye') {
-    const halfFov = clamp(Number(config.lensFov) || 180, 60, 220) * DEG2RAD / 2;
+    const model = config.lensModel || 'equidistant';
+    const rawHalf = clamp(Number(config.lensFov) || 180, 60, 220) * DEG2RAD / 2;
+    const halfFov = model === 'orthographic' ? Math.min(rawHalf, Math.PI / 2) : rawHalf;
     const theta = Math.acos(clamp(-dz, -1, 1));
     if (theta > halfFov + EPS) return { valid: false };
     const rawCx = Number(config.lensCenterX);
     const rawCy = Number(config.lensCenterY);
     const rawRadius = Number(config.lensRadius);
+    const rawCrop = Number(config.lensCrop);
     const cx = Number.isFinite(rawCx) ? clamp(rawCx, 0, 1) : 0.5;
     const cy = Number.isFinite(rawCy) ? clamp(rawCy, 0, 1) : 0.5;
     const radius = Number.isFinite(rawRadius) ? Math.max(0.05, rawRadius) : 1;
+    const crop = Number.isFinite(rawCrop) ? clamp(rawCrop, 0.2, 1) : 1;
     if (theta < 1e-5) return { valid: true, u: cx, v: cy, radial: 0 };
     const sinTheta = Math.sqrt(Math.max(0, 1 - dz * dz));
-    const radial = clamp(theta / halfFov, 0, 1);
+    let radial;
+    if (model === 'equisolid') {
+      radial = Math.sin(theta / 2) / Math.max(Math.sin(halfFov / 2), 1e-6);
+    } else if (model === 'stereographic') {
+      const clampedHalf = Math.min(halfFov, Math.PI * 0.95);
+      if (theta > clampedHalf + EPS) return { valid: false };
+      radial = Math.tan(theta / 2) / Math.max(Math.tan(clampedHalf / 2), 1e-6);
+    } else if (model === 'orthographic') {
+      radial = Math.sin(theta) / Math.max(Math.sin(halfFov), 1e-6);
+    } else {
+      // Equidistant fisheye: r = f * theta
+      radial = theta / Math.max(halfFov, 1e-6);
+    }
+    if (radial > crop + EPS) return { valid: false };
+    radial = clamp(radial, 0, 1);
     return {
       valid: true,
       u: cx + 0.5 * radius * radial * (dx / sinTheta) / Math.max(eyeAspect, 1e-6),

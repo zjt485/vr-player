@@ -24,6 +24,7 @@ const ASSET_PATHS = [
   './js/gestures.js',
   './js/renderer.js',
   './js/mp4probe.js',
+  './js/calibration.js',
   './js/shaders/vertex.glsl',
   './js/shaders/fragment.glsl',
 ];
