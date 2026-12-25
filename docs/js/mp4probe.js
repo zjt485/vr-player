@@ -1,0 +1,169 @@
+const VIDEO_CODECS = {
+  avc1: 'H.264 / AVC',
+  avc3: 'H.264 / AVC',
+  hvc1: 'HEVC / H.265',
+  hev1: 'HEVC / H.265',
+  vp09: 'VP9',
+  av01: 'AV1',
+  mp4v: 'MPEG-4 Part 2',
+};
+
+const CONTAINERS = new Set(['moov', 'trak', 'mdia', 'minf', 'stbl', 'edts', 'dinf', 'mvex']);
+const MAX_MOOV_BYTES = 64 * 1024 * 1024;
+
+function ascii(bytes, start = 0, length = 4) {
+  let text = '';
+  for (let i = 0; i < length; i += 1) text += String.fromCharCode(bytes[start + i] || 0);
+  return text;
+}
+
+function readU32(view, offset) {
+  return view.getUint32(offset, false);
+}
+
+function parseBoxHeader(bytes) {
+  if (!bytes || bytes.length < 8) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let size = readU32(view, 0);
+  const type = ascii(bytes, 4, 4);
+  let header = 8;
+  if (size === 1) {
+    if (bytes.length < 16) return null;
+    const large = view.getBigUint64(8, false);
+    if (large > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    size = Number(large);
+    header = 16;
+  } else if (size === 0) {
+    size = Infinity;
+  }
+  if (size !== Infinity && size < header) return null;
+  return { size, header, type };
+}
+
+function childBoxes(data, start = 0, end = data.byteLength) {
+  const boxes = [];
+  let offset = start;
+  while (offset + 8 <= end && boxes.length < 2048) {
+    const view = new DataView(data.buffer, data.byteOffset + offset, Math.min(end - offset, 32));
+    let size = view.getUint32(0, false);
+    const type = ascii(data, offset + 4, 4);
+    let header = 8;
+    if (size === 1) {
+      if (offset + 16 > end) break;
+      const large = view.getBigUint64(8, false);
+      if (large > BigInt(Number.MAX_SAFE_INTEGER)) break;
+      size = Number(large);
+      header = 16;
+    } else if (size === 0) {
+      size = end - offset;
+    }
+    if (size < header || offset + size > end) break;
+    boxes.push({ type, start: offset, payloadStart: offset + header, payloadEnd: offset + size, size });
+    offset += size;
+  }
+  return boxes;
+}
+
+function findFirstDeep(data, start, end, target, depth = 0) {
+  if (depth > 8) return null;
+  for (const box of childBoxes(data, start, end)) {
+    if (box.type === target) return box;
+    if (CONTAINERS.has(box.type)) {
+      const found = findFirstDeep(data, box.payloadStart, box.payloadEnd, target, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function parseStsdCodec(data, box) {
+  const view = new DataView(data.buffer, data.byteOffset + box.payloadStart, box.payloadEnd - box.payloadStart);
+  if (view.byteLength < 16) return null;
+  const entryType = ascii(data, box.payloadStart + 12, 4);
+  return entryType;
+}
+
+function parseMdhdTimescale(data, box) {
+  const length = box.payloadEnd - box.payloadStart;
+  if (length < 20) return null;
+  const view = new DataView(data.buffer, data.byteOffset + box.payloadStart, length);
+  const version = view.getUint8(0);
+  const offset = version === 1 ? 20 : 12;
+  if (offset + 4 > length) return null;
+  return view.getUint32(offset, false);
+}
+
+function parseSttsFps(data, box, timescale) {
+  if (!timescale) return null;
+  const length = box.payloadEnd - box.payloadStart;
+  if (length < 16) return null;
+  const view = new DataView(data.buffer, data.byteOffset + box.payloadStart, length);
+  const entryCount = view.getUint32(4, false);
+  let sampleCount = 0;
+  let totalDelta = 0;
+  const maxEntries = Math.min(entryCount, 2048);
+  for (let i = 0; i < maxEntries; i += 1) {
+    const offset = 8 + i * 8;
+    if (offset + 8 > length) break;
+    const count = view.getUint32(offset, false);
+    const delta = view.getUint32(offset + 4, false);
+    sampleCount += count;
+    totalDelta += count * delta;
+  }
+  if (sampleCount <= 0 || totalDelta <= 0) return null;
+  const fps = timescale / (totalDelta / sampleCount);
+  return Number.isFinite(fps) && fps > 0 && fps < 241 ? fps : null;
+}
+
+/**
+ * Sparse MP4 metadata probe. It only reads the top-level box headers and the
+ * moov box (never mdat), so even a multi-gigabyte video needs no full read.
+ */
+export async function probeMp4(file) {
+  if (!file || typeof file.slice !== 'function' || !(file.size > 0)) {
+    return { container: null, codec: null, fps: null, reason: '不可用' };
+  }
+  let pos = 0;
+  let moov = null;
+  let container = null;
+  for (let guard = 0; guard < 1024 && pos + 8 <= file.size; guard += 1) {
+    const head = new Uint8Array(await file.slice(pos, Math.min(file.size, pos + 32)).arrayBuffer());
+    const box = parseBoxHeader(head);
+    if (!box) break;
+    if (guard === 0 && box.type === 'ftyp') container = 'MP4';
+    if (box.type === 'moov') {
+      if (!Number.isFinite(box.size) || box.size > MAX_MOOV_BYTES) break;
+      moov = new Uint8Array(await file.slice(pos + box.header, pos + box.size).arrayBuffer());
+      break;
+    }
+    if (!Number.isFinite(box.size)) break;
+    const next = pos + box.size;
+    if (next <= pos) break;
+    pos = next;
+  }
+  if (!moov) {
+    return {
+      container,
+      codec: null,
+      fps: null,
+      reason: container ? '未找到可解析的 moov' : '不可用（仅探测 MP4）',
+    };
+  }
+  for (const track of childBoxes(moov, 0, moov.byteLength).filter((box) => box.type === 'trak')) {
+    const stsd = findFirstDeep(moov, track.payloadStart, track.payloadEnd, 'stsd');
+    if (!stsd) continue;
+    const entry = parseStsdCodec(moov, stsd);
+    if (!entry || !VIDEO_CODECS[entry]) continue;
+    const mdhd = findFirstDeep(moov, track.payloadStart, track.payloadEnd, 'mdhd');
+    const stts = findFirstDeep(moov, track.payloadStart, track.payloadEnd, 'stts');
+    const timescale = mdhd ? parseMdhdTimescale(moov, mdhd) : null;
+    return {
+      container: container || 'MP4',
+      codec: VIDEO_CODECS[entry],
+      codecTag: entry,
+      fps: stts ? parseSttsFps(moov, stts, timescale) : null,
+      reason: null,
+    };
+  }
+  return { container: container || 'MP4', codec: null, fps: null, reason: '未找到可识别的视频轨' };
+}
