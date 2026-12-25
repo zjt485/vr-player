@@ -76,11 +76,131 @@ function findFirstDeep(data, start, end, target, depth = 0) {
   return null;
 }
 
-function parseStsdCodec(data, box) {
-  const view = new DataView(data.buffer, data.byteOffset + box.payloadStart, box.payloadEnd - box.payloadStart);
-  if (view.byteLength < 16) return null;
-  const entryType = ascii(data, box.payloadStart + 12, 4);
-  return entryType;
+function parseStsdEntry(data, box) {
+  const length = box.payloadEnd - box.payloadStart;
+  if (length < 16) return null;
+  const entries = childBoxes(data, box.payloadStart + 8, box.payloadEnd);
+  for (const entry of entries) {
+    if (VIDEO_CODECS[entry.type]) return entry;
+  }
+  const fallback = ascii(data, box.payloadStart + 12, 4);
+  return VIDEO_CODECS[fallback]
+    ? { type: fallback, payloadStart: box.payloadStart + 16, payloadEnd: box.payloadEnd }
+    : null;
+}
+
+function parseSt3dLayout(data, box) {
+  if (box.payloadEnd - box.payloadStart < 5) return null;
+  const mode = data[box.payloadStart + 4];
+  if (mode === 0) return 'mono';
+  if (mode === 1) return 'tb';
+  if (mode === 2 || mode === 3) return 'sbs-lr';
+  return null;
+}
+
+function parseSv3dProjection(data, box) {
+  const result = { spherical: true, projection: null, projType: null };
+  for (const child of childBoxes(data, box.payloadStart, box.payloadEnd)) {
+    if (child.type !== 'proj') continue;
+    for (const projChild of childBoxes(data, child.payloadStart, child.payloadEnd)) {
+      if (projChild.type === 'equi' && projChild.payloadEnd - projChild.payloadStart >= 20) {
+        const view = new DataView(
+          data.buffer, data.byteOffset + projChild.payloadStart, projChild.payloadEnd - projChild.payloadStart,
+        );
+        const left = view.getUint32(12, false) / 0x100000000;
+        const right = view.getUint32(16, false) / 0x100000000;
+        const coverage = 1 - left - right;
+        result.projType = 'equi';
+        result.projection = Number.isFinite(coverage) && coverage > 0 && coverage <= 0.6 ? 'vr180' : 'vr360';
+        return result;
+      }
+      if (projChild.type === 'ytmp' || projChild.type === 'mshp' || projChild.type === 'cbmp') {
+        result.projType = projChild.type;
+      }
+    }
+  }
+  return result;
+}
+
+function parseGsphericalXml(text) {
+  if (!text || !/GSpherical:Spherical>\s*true\s*</i.test(text)) return null;
+  const tagValue = (tag) => {
+    const match = text.match(new RegExp(`<GSpherical:${tag}[^>]*>\\s*([^<]+?)\\s*</GSpherical:${tag}>`, 'i'));
+    return match ? match[1].trim() : null;
+  };
+  let projection = null;
+  const projType = (tagValue('ProjectionType') || '').toLowerCase();
+  if (!projType || projType === 'equirectangular') {
+    const croppedW = Number(tagValue('CroppedAreaImageWidthPixels'));
+    const fullW = Number(tagValue('FullPanoWidthPixels'));
+    if (Number.isFinite(croppedW) && Number.isFinite(fullW) && fullW > 0 && croppedW / fullW <= 0.6) {
+      projection = 'vr180';
+    } else {
+      projection = 'vr360';
+    }
+  }
+  let layout = null;
+  const stereo = (tagValue('StereoMode') || '').toLowerCase();
+  if (stereo === 'left-right') layout = 'sbs-lr';
+  else if (stereo === 'top-bottom') layout = 'tb';
+  else if (stereo === 'mono') layout = 'mono';
+  return { projection, layout, spherical: true, projType: projType || 'equirectangular', source: 'GSpherical' };
+}
+
+function parseTrackSpatial(data, track, stsdEntry) {
+  let layout = null;
+  let projection = null;
+  let spherical = false;
+  let projType = null;
+  const sources = [];
+
+  // VisualSampleEntry fixed fields are 78 bytes after the 8-byte box header.
+  if (stsdEntry && stsdEntry.payloadStart + 78 < stsdEntry.payloadEnd) {
+    for (const child of childBoxes(data, stsdEntry.payloadStart + 78, stsdEntry.payloadEnd)) {
+      if (child.type === 'st3d') {
+        const parsed = parseSt3dLayout(data, child);
+        if (parsed) {
+          layout = parsed;
+          sources.push('st3d');
+        }
+      } else if (child.type === 'sv3d') {
+        const sv3d = parseSv3dProjection(data, child);
+        spherical = true;
+        if (sv3d.projection) projection = sv3d.projection;
+        if (sv3d.projType) projType = sv3d.projType;
+        sources.push('sv3d');
+      }
+    }
+  }
+
+  // Google Spatial Media v1 XMP lives in a uuid box directly inside trak.
+  if (!projection || !layout) {
+    const decoder = typeof TextDecoder === 'function' ? new TextDecoder('utf-8') : null;
+    for (const child of childBoxes(data, track.payloadStart, track.payloadEnd)) {
+      if (child.type !== 'uuid' || child.payloadEnd - child.payloadStart <= 24) continue;
+      const bytes = data.subarray(child.payloadStart + 16, Math.min(child.payloadEnd, child.payloadStart + 16 + 16384));
+      const text = decoder ? decoder.decode(bytes) : ascii(bytes, 0, bytes.length);
+      if (!text.includes('GSpherical')) continue;
+      const xmp = parseGsphericalXml(text);
+      if (xmp) {
+        spherical = true;
+        if (!projection && xmp.projection) projection = xmp.projection;
+        if (!layout && xmp.layout) layout = xmp.layout;
+        if (!projType && xmp.projType) projType = xmp.projType;
+        sources.push('GSpherical');
+        break;
+      }
+    }
+  }
+
+  if (!spherical && !layout) return null;
+  return {
+    projection,
+    layout,
+    spherical,
+    projType,
+    source: [...new Set(sources)].join(' / ') || 'MP4',
+  };
 }
 
 function parseMdhdTimescale(data, box) {
@@ -121,7 +241,7 @@ function parseSttsFps(data, box, timescale) {
  */
 export async function probeMp4(file) {
   if (!file || typeof file.slice !== 'function' || !(file.size > 0)) {
-    return { container: null, codec: null, fps: null, reason: '不可用' };
+    return { container: null, codec: null, fps: null, spatial: null, reason: '不可用' };
   }
   let pos = 0;
   let moov = null;
@@ -146,24 +266,28 @@ export async function probeMp4(file) {
       container,
       codec: null,
       fps: null,
+      spatial: null,
       reason: container ? '未找到可解析的 moov' : '不可用（仅探测 MP4）',
     };
   }
   for (const track of childBoxes(moov, 0, moov.byteLength).filter((box) => box.type === 'trak')) {
     const stsd = findFirstDeep(moov, track.payloadStart, track.payloadEnd, 'stsd');
     if (!stsd) continue;
-    const entry = parseStsdCodec(moov, stsd);
+    const stsdEntry = parseStsdEntry(moov, stsd);
+    const entry = stsdEntry?.type;
     if (!entry || !VIDEO_CODECS[entry]) continue;
     const mdhd = findFirstDeep(moov, track.payloadStart, track.payloadEnd, 'mdhd');
     const stts = findFirstDeep(moov, track.payloadStart, track.payloadEnd, 'stts');
     const timescale = mdhd ? parseMdhdTimescale(moov, mdhd) : null;
+    const spatial = parseTrackSpatial(moov, track, stsdEntry);
     return {
       container: container || 'MP4',
       codec: VIDEO_CODECS[entry],
       codecTag: entry,
       fps: stts ? parseSttsFps(moov, stts, timescale) : null,
+      spatial,
       reason: null,
     };
   }
-  return { container: container || 'MP4', codec: null, fps: null, reason: '未找到可识别的视频轨' };
+  return { container: container || 'MP4', codec: null, fps: null, spatial: null, reason: '未找到可识别的视频轨' };
 }

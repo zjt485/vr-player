@@ -72,7 +72,9 @@ function parseName(name) {
   if (hasBt) {
     layouts.add('bt');
   }
-  if (hasToken('MONO') || hasToken('2D') || normalized.includes('单目')) {
+  if (hasToken('MONO') || hasToken('2D') || hasToken('LEFTEYEONLY') || hasToken('RIGHTEYEONLY')
+    || hasToken('LEFTEYE') || hasToken('RIGHTEYE') || hasToken('SINGLEEYE')
+    || normalized.includes('单目') || normalized.includes('单眼')) {
     layouts.add('mono');
   }
 
@@ -148,10 +150,11 @@ function inferProjection(layout, aspect) {
 }
 
 /**
- * Filename / shape based recommendation. Clues are advisory: they never lock
- * the UI, and a per-file user configuration always takes priority.
+ * Filename / container spatial metadata / shape based recommendation. Clues
+ * are advisory: they never lock the UI, and a per-file user configuration
+ * always takes priority.
  */
-export function detectFormat({ name, width = 0, height = 0 }) {
+export function detectFormat({ name, width = 0, height = 0, spatial = null }) {
   const parsed = parseName(name);
   const aspect = width > 0 && height > 0 ? width / height : NaN;
   const reasons = [];
@@ -186,12 +189,31 @@ export function detectFormat({ name, width = 0, height = 0 }) {
 
   let projection = parsed.projections.size === 1 ? [...parsed.projections][0] : null;
   let layout = parsed.layouts.size === 1 ? [...parsed.layouts][0] : null;
+  const spatialSource = spatial?.source || 'MP4';
+  let layoutFromSpatial = false;
+  let projectionFromSpatial = false;
+  if (spatial && typeof spatial === 'object') {
+    if (!projection && (spatial.projection === 'vr180' || spatial.projection === 'vr360')) {
+      projection = spatial.projection;
+      projectionFromSpatial = true;
+      reasons.push(`MP4 内嵌空间元数据（${spatialSource}）标明 ${projection === 'vr180' ? 'VR180' : 'VR360'}`);
+    } else if (spatial.spherical && !projection && (spatial.projType === 'ytmp' || spatial.projType === 'mshp')) {
+      projection = spatial.layout === 'sbs-lr' ? 'vr180' : 'vr360';
+      projectionFromSpatial = true;
+      reasons.push(`MP4 内嵌球面网格元数据（${spatialSource}）`);
+    }
+    if (!layout && (spatial.layout === 'mono' || spatial.layout === 'sbs-lr' || spatial.layout === 'tb')) {
+      layout = spatial.layout;
+      layoutFromSpatial = true;
+      reasons.push(`MP4 内嵌双目布局元数据（${spatialSource}）`);
+    }
+  }
+
   const hadProjectionClue = Boolean(projection);
-  const hadLayoutClue = Boolean(layout);
   let confidence = 'likely';
 
-  if (projection) reasons.push(PROJECTION_REASON[projection]);
-  if (layout) reasons.push(LAYOUT_REASON[layout]);
+  if (projection && !projectionFromSpatial) reasons.push(PROJECTION_REASON[projection]);
+  if (layout && !layoutFromSpatial) reasons.push(LAYOUT_REASON[layout]);
 
   if (projection && !layout) {
     const inferred = inferLayout(projection, aspect);
@@ -243,15 +265,19 @@ export function detectFormat({ name, width = 0, height = 0 }) {
       reasons.push('缺少可靠的投影与布局线索，先按 VR180 · SBS LR 打开');
     }
   } else {
-    // Both explicit clues are present.
+    // Both explicit clues (filename and/or embedded spatial metadata) are present.
     confidence = 'strong';
-    if (Number.isFinite(aspect) && projection && layout && !isConsistent(projection, layout, aspect)) {
+    // Embedded st3d/sv3d/GSpherical metadata explicitly defines stereo packing
+    // even for anamorphic or cropped VR180/VR360 encodes (e.g. 1920x1440 SBS).
+    const spatialConfirmed = layoutFromSpatial || projectionFromSpatial;
+    if (!spatialConfirmed && Number.isFinite(aspect) && projection && layout && !isConsistent(projection, layout, aspect)) {
       confidence = 'uncertain';
       reasons.push(`宽高比 ${aspectName(aspect)} 与文件名格式不一致，请确认元数据是否可信`);
     }
   }
 
-  if (projection && layout && Number.isFinite(aspect)) {
+  const spatialConfirmed = layoutFromSpatial || projectionFromSpatial;
+  if (!spatialConfirmed && projection && layout && Number.isFinite(aspect)) {
     if (!isConsistent(projection, layout, aspect)) {
       if (!reasons.some((item) => item.includes('不一致'))) {
         reasons.push(`宽高比 ${aspectName(aspect)} 与当前格式不一致，请确认`);
