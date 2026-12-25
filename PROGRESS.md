@@ -208,3 +208,12 @@
 
 - 交付入口：[README.md](README.md)、[index.html](index.html)、[ARCHITECTURE.md](ARCHITECTURE.md)、[TESTING.md](TESTING.md)、[sw.js](sw.js)、[manifest.webmanifest](manifest.webmanifest)、[.nojekyll](.nojekyll)，源码在 `js/`、`css/`、`assets/icons/`，测试和合成素材在 `tests/`。
 - 不修改仓库可见性、不自行启用 Pages、不上传用户媒体/密钥/本地记录；用户明确要求上传后，本轮代码提交并推送到现有 `origin/main`（不启用 Pages）。
+
+## 本地进度条定位分支 1.0.7
+
+基于 36e1add，未合入 main 或发布到 Pages。设置 → 显示与播放 → 进度条定位。默认自动，可选精准、快速。拖动显示目标时间，附近有当前影片的历史缩略图时显示预览，松手只发一次定位。复用 MP4 探测结果，避免慢读时重复解析文件头。具体策略见 ARCHITECTURE.md。
+
+- 运行 npm ci、npm run test:fixtures、npm test 可复查。此次分组执行 Node 测试，单元 58/58、原有浏览器 55/55、新增 fast-seek 浏览器用例 1/1。最后另跑 fast-seek 与 touch-review5 共 3/3。测试使用 Chromium、SwiftShader 和手机触控模拟。
+- 8K 单独对照用的是本地 7680×3840、12 fps、每秒一个关键帧、9 秒的合成 H.264 MP4。横屏 932×430，DPR 3。暂停状态下依次调用进度条定位函数，目标为 6.05、2.15、5.25、1.35、7.45、4.55、1.65、6.75、2.85、5.95 秒。首轮精准和自动交错，次轮相同顺序交换模式。单次每点，包含短距离操作回退。
+- 从调用到 seeked 的中位时间为精准 1578.5 ms、自动 948.5 ms。到 WebGL 绘制提交的中位时间为精准 3060 ms、自动 2637 ms。自动在 10 个位置中有 6 个更快，解码帧与目标的最大差约 0.45 秒。虚拟机上传耗时波动明显，不能推断 iPhone 的实际显示时延。
+- 尚需 iPhone Safari、主屏幕 PWA、长 HEVC、无 stss 的媒体、原生 fastSeek 等真机实测。自动模式不保证每次更快。缩略图只来自已播放画面，未看过的片段不会额外解码。
