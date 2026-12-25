@@ -1,10 +1,104 @@
 # 进度
 
-已整理需求和检查表。尚未实现播放器，以下各项均未测试。
+最后更新：2026-12-25。基线：`main` 的 `7efecc1`（只有说明/提示词，无播放器代码）；本轮保留已有文件并按四阶段实现、测试、复核。
 
-- [ ] 1 · VR180 SBS 实播与数学校验
-- [ ] 2 · 投影、手势、界面与记录
-- [ ] 3 · 性能、PWA 和 Pages 配置
-- [ ] 4 · 审查、修复和回归
+## 总览
 
-每轮追加已完成项、变更文件、验证命令、结果、阻碍和下一步。
+- [x] 1 · VR180 SBS 实播与数学校验
+- [x] 2 · 投影、手势、界面与记录
+- [x] 3 · 性能、PWA 和 Pages 配置
+- [x] 4 · 审查、修复和回归
+
+说明：阶段完成指代码与本地可执行验收完成；**iPhone 15 Pro 及以上 Safari/主屏幕真机、8K 解码/性能没有实测**，范围见下方未验证项，不能据桌面自动化推断为真机通过。
+
+## 阶段 1 · VR180 SBS 实播与数学校验
+
+- **已完成**：原生 ES Module + HTMLVideoElement + File API 的本地播放闭环；`URL.createObjectURL(file)` 源管理、选择文件/桌面拖放、`playsinline`/`webkit-playsinline`、用户手势与 `play()` 拒绝后的“轻触播放”、metadata/时间/seek/ended/error/换片、取消旧 rVFC 回调、释放旧 blob URL 与纹理。WebGL2 全屏三角形与片元逆投影：VR180 半等距柱状 + SBS LR/RL、单眼切换、标准直线透视与原始对照、位置/旋转约定、半 texel 防串眼、视场/捏合/鼠标拖动/滚轮/方向键/双击复位、暂停时视角调整与 seek 立即重绘、错误卡。
+- **主要文件**：`index.html`、`css/style.css`、`js/config.js`、`js/camera.js`、`js/projection.js`、`js/renderer.js`、`js/shaders/vertex.glsl`、`js/shaders/fragment.glsl`、`js/player.js`、`js/main.js`。
+- **验证命令与结果**：
+  - `node tests/generate-fixtures.mjs --force`：生成 4 组原创图案与 6 个 MP4（H.264/AAC），全部成功。
+  - `npm run test:unit`：46 项通过 / 0 失败（随阶段 2–4 扩充后的完整纯逻辑套件；包含相机符号、旋转顺序、16:9/90° 垂直视场 58.72°、VR180 中心/yaw45/pitch30、双眼/布局映射、越界/半 texel、VR360 接缝、鱼眼奇点/有效半径/圆心 0、校准 math、变速期望帧率等）。
+  - 真实 Chrome 冒烟：`vr180-sbs.mp4` 经文件选择后 `pipelineActive`、`frameUploads` 增长、`sampleCenter()` 为白色中心标记；真实 shader 与解码帧参考在中心/yaw45/pitch30/离轴点最大像素差 ≤1（初测）。
+  - 浏览器最终用例 `VR180 SBS real pixels...`、`Projection modes genuinely differ...`、`Aspect presets...`、`Shader parity...`、`Native container fullscreen...`、`Fullscreen...fallback` 均通过（详见阶段 4 回归）。
+- **实测要点**：16:9、水平 90° 的垂直 FOV ≈58.7155°；未旋转 SBS LR 左/右眼中心命中整图 `(0.25,0.5)`/`(0.75,0.5)`；yaw 45 → eye-u 0.75；pitch 30 → eye-v 1/3；越界为背景色 `[5,8,14]` 不串眼；双线性参考与 `gl.readPixels` 在测试点一致；方向箭头/非对称图案验证无翻转/镜像。
+- **未知/阻碍**：本机无 iPhone 真机；8K 硬件解码/纹理上传/帧回调未实测；音视频同步只由浏览器 `<video>` 管理，未做独立 A/V 漂移测量；不加载 HLS/DASH 分片网络源。
+- **下一步**：进入阶段 2 的全投影/布局/手势/记录；真机按 TESTING.md 实测。
+
+## 阶段 2 · 投影、手势、界面与记录
+
+- **已完成**：
+  - 投影与布局解耦：Flat、VR180、VR360、等距鱼眼（180° 预设 + 60–220° 自定义镜头 FOV）、Mono/SBS LR/RL/TB/BT、左/右眼；直线透视、柱面低畸变、原始对照三种观看模式实际不同；镜头圆心/有效半径/偏移/旋转/灵敏度/视角锁定/VR180 边界限制。鱼眼中心奇点、视场外/圆外为背景。
+  - 显示：自适应舞台、16:9、21:9、4:3、1:1、9:16、铺满舞台；用实际显示宽高比重算射线，不拉伸。竖屏底部抽屉/横屏右侧抽屉，安全区、`100dvh`、DPR、44px 触控目标与可访问名称。
+  - 手势与键盘：Pointer Events 单指/鼠标拖动、双指真实 CDP 触摸捏合、滚轮、方向键、`+/-`、空格；双击/双击画面复位；约 45ms 指数平滑。暂停 seek/视角立即用新帧重绘（时间码测试验证像素变化）。
+  - 控制：播放/暂停、±10 秒、进度/总时长、0.5–2× 六档倍速、静音、单曲循环、A–B 区间循环、防误触触控锁、换片、断点续播、复位、原生容器全屏与 CSS 回退；无操作 3 秒自动隐藏，轻触恢复，抽屉打开时不隐藏。
+  - 探测与记录：文件名关键词/比例建议，MKX 鱼眼、8K 仅作分辨率线索，2:1 显示“可能是 VR180 SBS 或 VR360 单目”的不确定与备选，允许覆盖并“采用自动建议”；IndexedDB 保存位置、投影/布局/眼别、镜头/校准、倍速、静音、画质、AB 等；刷新后重新选择同文件恢复，不同新文件不串配置；记录只包含局部采样指纹/元数据/配置，不含视频/URL/字节；增加 `js/mp4probe.js` 稀疏探测编码/容器帧率（仅调试与期望帧率用途）。
+- **主要文件**：`js/detector.js`、`js/storage.js`、`js/gestures.js`、`js/main.js`、`index.html`、`css/style.css`、`js/mp4probe.js`、`tests/browser/helpers.mjs`、`tests/unit/*.test.mjs`。
+- **验证命令与结果**：
+  - `npm run test:unit`：46/46 通过，新增相机/投影/探测/记录/预算/自适应/变速期望帧率用例。
+  - 浏览器：VR180 像素、投影模式、暂停时间码 seek、控制条/AB/循环、指针/键盘/锁定、自动隐藏、全屏回退、原生全屏、竖屏/DPR/双指触摸、横竖屏重排、拖放、十次换片、上下文/可见性、rAF 回退、播放拒绝/坏文件/模拟纹理上限、记录恢复/清空、不确定探测/手动覆盖、IndexedDB 不可用等均通过（最终为 25 项浏览器用例）。
+  - 十次换片后：blob 创建 11、释放 10，仅最新 URL 存活；`liveTextures=1`、`texturesCreated>=11`、`texturesDeleted>=10`；最新源仍推进。
+  - 记录重载：投影/布局/眼别/视角/鱼眼/校准/倍速/静音/画质从记录恢复，`manual=true`，位置约 6 s 恢复；新文件回到其自身探测默认值。清除确认取消/接受、数据库清空与重载均通过。
+- **本阶段修复的问题**：探测组合规则（`SBS + RL`、`FISHEYE + 180` 不再误报冲突/冲突为 vr180）；AB 循环边界按播放只 seek 不 `play()` 的真实问题改为 seek 后继续播放；旧源 metadata 等待在 `sourcechange` 时中止。
+- **未知/阻碍**：自动播放策略、音频路由、屏幕锁定中断和真实触摸惯性只能在真机确认；无 macOS Safari/Android Chrome 设备结论；HTTPS 局域网真机服务未在本轮部署。嵌入 MP4 spherical 元数据未解析。
+- **下一步**：阶段 3 性能/ PWA/ Pages 文档；真机复核手势手感与安全区。
+
+## 阶段 3 · 性能、PWA 与 Pages 配置
+
+- **已完成**：
+  - 帧调度：rVFC 优先（只预订一个回调、仅新呈现帧上传），无 rVFC 时 rAF + `currentTime` 变化才上传；暂停/seek 显式 capture；相机变化只 rAF 重绘。`texImage2D(..., null)` 每次源只分配一次，`texSubImage2D` 每新帧上传，RGBA8/Clamp/Linear；程序/VAO/VBO 跨源复用；无正常路径 CPU 读回/`getImageData`/同步 `getError`；切换源释放纹理/URL/调度器。`uploadVideo` 返回复用对象、`FrameInfo` 常量，减少每帧分配。
+  - 画质预算（smooth/standard/hd/ultra 各自 DPR/高/像素上限）、独立于源纹理；auto 自适应滞回单元已测；优先用 MP4 容器 fps 作为期望帧率，播放恢复重置统计，避免暂停时长误降档；源纹理超出 `MAX_TEXTURE_SIZE` 有明确提示且说明降 Canvas 画质无效。
+  - 默认隐藏调试面板：真实源尺寸/编码/容器 fps/rVFC 实测 fps/渲染 FPS/丢帧/Canvas/WebGL 版本与渲染器/纹理上限/投影/布局/眼别/观看投影/FOV/姿态/画质/纹理统计/上传与着色器 CPU 提交 EMA/瓶颈推断；GPU 耗时明确显示不可用。
+  - PWA：`manifest.webmanifest`、192/512 any/512 maskable/180 apple-touch PNG 与 `icon.svg`（原创）；standalone、apple meta、`viewport-fit=cover`、`100dvh`、`.nojekyll`；版本化 `sw.js` 的 app-shell 缓存、relative scope/start_url/资源路径、旧 `vrflow-static-*` 缓存清理；仅白名单纯静态 GET，不含 Range/媒体/blob/数据；`/vr-player/` 子路径。README 补充运行、部署、主屏、调参、排错、兼容性与限制；未启用 Pages、未改仓库可见性。
+- **主要文件**：`js/renderer.js`、`js/performance.js`、`js/player.js`、`js/shaders/*.glsl`、`manifest.webmanifest`、`sw.js`、`.nojekyll`、`assets/icons/*`、`tests/generate-icons.py`、`tests/generate-fixtures.mjs`、`tests/browser/pwa.test.mjs`、`README.md`、`ARCHITECTURE.md`。
+- **验证命令与结果**：
+  - 单测中的画质预算/自适应滞回全部通过；浏览器移动端 DPR3 检查 smooth≤720/standard≤1080/ultra≤2160 且 DPR 限制生效；原生容器全屏、CSS 回退、横竖屏重排通过。
+  - PWA 2 项通过：manifest 图标真实尺寸；`/vr-player/` 下 SW scope/受控；缓存无媒体/测试/Query；模拟 1.0.0→1.0.1 后旧缓存删除；离线 reload 首页、离线选文件并出真实 WebGL 像素；页面全程仅同源静态资源与 blob 本地媒体、无 POST/外站请求。
+- **说明**：测试服务器与 `npm run serve` 是开发/验收用；播放器运行本身无需 npm 或 Node。测试素材已随仓库提供；重新生成才需要 FFmpeg/libx264/aac。
+- **未知/阻碍**：实际设备 GPU/8K 性能未测；真实 iPhone 上 Service Worker 缓存/安装/独立模式离线未测；自动画质调节仅在单测与桌面无头软件光栅里观察，未做同设备同素材真机对比。
+- **下一步**：阶段 4 专项复核与回归；真机按 TESTING.md 测试并记录。
+
+## 阶段 4 · 审查、修复和回归
+
+- **验收执行**：按 `TESTING.md` 与 `prompts/02-review.md` 自查，并让独立审查子任务复核当前实现。已核对坐标方向/顺序、VR180/360/Fisheye 边界、半 texel、双眼污染、布局切换、rVFC/rAF/暂停重绘、纹理/源切换、上下文恢复、可见性、PWA 子路径/离线/升级/隐私、记录/存储失败。
+- **独立复核结果**：独立只读复核复跑了 45 项单测（当时）并确认相机/投影符号、rVFC/rAF 主路径、纹理分配/翻转、Canvas 预算和 PWA 白名单无问题；提出 7 条有证据的问题，均在本轮修复或纠正文案，见下。
+- **本轮修复/加固**：
+  - AB 循环在 B 点按播放会只 seek 不启动：`togglePlayback` 改为 seek 后继续 `play()`，并由 AB 浏览器用例回归。
+  - 快速换片时旧 `waitForMetadata` 可挂起：`MediaPlayer._waitFor` 监听 `sourcechange` 并以 AbortError 结束旧等待。
+  - 帧调度回调对象与上传结果逐帧分配：改为冻结常量 info 与复用的 `uploadResult`。
+  - 暂停时长污染自动画质窗口、rVFC 间隔离群拉低期望帧率：播放恢复重置统计，MP4 容器 fps 优先作为期望帧率；rVFC 源帧率仍作为实测显示。
+  - **复核 #1 慢放误降档**：`expectedRenderFps(container/rVFC fps, playbackRate, 60)` 按倍速换算并以 60Hz 基线封顶，切换倍速时重置统计窗口；单测覆盖 0.5×/0.75×/2×，并手动在 480×270 复现对比（1× fps≈30/autoStep 2；0.5× fps≈15 时 autoStep 未下降，反而因健康窗口升到 3；输出尺寸不变）。
+  - **复核 #2 非对称安全区漂移**：`layoutCanvas` 以 safeBox 的 offset/client 中心设置视口 left/top（`fill` 仍以舞台中心）；浏览器用 `59px 0 34px 0` 非对称 inset 验证 adaptive 视口 top=59/bottom=686、fill 仍从 0 到 720。
+  - **复核 #3 零尺寸/上下文丢失误报纹理超限**：`sourceFits` 对 0 尺寸和 contextLost 返回 false 但调用方区分；`openSelectedFile` 对 `videoWidth/Height=0` 显示“没有可显示的视频画面”（新合成 `audio-only.mp4` 回归），上下文丢失期间换片只显示恢复等待并在 `restoreContext()` 后继续、不显示 `0×0/上限 0` 错误（新增浏览器用例）。
+  - **复核 #4 隐私文案**：README 改为“文件名、播放进度与设置只保存在本机 IndexedDB，可清除；不向网络发送文件/文件名/截图/历史”，不再错误声称不记录文件名；记录仍不含视频/Blob/URL/字节。
+  - **复核 #5 VR360 接缝过滤**：`sampleEyeTexture` 在单眼整数 texel 宽度时对首/末列做环绕双线性混合，V 仍按眼内半 texel clamp；新增高对比红/蓝接缝样本 `vr360-seam.mp4` 与参考镜像，中心像素实测红蓝混合（>90 两通道）并逐点匹配参考；测试参考改为实际像素中心 NDC（也修正了此前的参考精度）。
+  - **复核 #6 鱼眼 lensCenter=0**：CPU `projectDirectionToEye` 改用有限数判断，不再用 `||` 把合法 0 当成未设置；单测断言 `(0,0)` 映射到 `(0,0)`，浏览器 fisheye 在圆心 (0,0) 时 CPU/shader 像素一致。
+  - **复核 #7 GPU 计时文案**：改为“不可用（本项目未接入 GPU 计时）”，不再声称 WebGL 没有可用计时扩展；新增默认隐藏/指标内容/GPU 说明的调试面板浏览器用例，确认真实计数与 CPU 提交标签。
+  - 额外：换片 `MediaPlayer.open` 后立即把新源 muted/rate/loop 重置为默认，避免等 metadata/记录读取期间短暂沿用上一片的音频/倍速状态。
+  - 测试探针误用异步 `caches.keys()` 的 waitForFunction：PWA 升级检查改为 Node 轮询真实快照，确认旧缓存最终清理。
+- **最终验收命令与结果**（本轮结束前执行，详见 `tests` 与测试输出）：
+  - `npm test`：`test:fixtures` 跳过已有合成视频（可用 `--force` 重生成）；`test:unit` **46 通过 / 0 失败**；`test:browser` 在 `/vr-player/` 子路径真实 Chrome 中 **25 通过 / 0 失败**（Windows 11 + Chrome 159.0.8154.108 + Node 24.15，无头 SwiftShader）。
+  - 用例清单：核心 23 项（VR180 像素与方向、投影三模式/VR360 接缝/高对比接缝/鱼眼、画面比例与不对称安全区、校准/布局/圆心 0、拖放、暂停 seek 时间码、传输/AB、手势/键/锁、自动隐藏、全屏回退、原生全屏、调试面板、手机 UI/DPR/双指、横竖屏、十次换片、上下文/可见性、丢失上下文时换片、rAF 回退、纯音频无视频轨、播放拒绝/坏媒体/模拟纹理上限、记录恢复/清空、不确定探测/覆盖、IndexedDB 不可用）+ PWA 2 项。
+  - 桌面无头 Chrome 中的真实容器全屏经验证 `document.fullscreenElement === #stage`，Canvas/控制条仍在舞台内，隐藏 `<video>` 仅 1px 目标；CSS 回退模拟停用 `requestFullscreen` 后通过。
+  - 桌面无头 `WEBGL_lose_context` 丢失/恢复、模拟 `document.hidden`、无 rVFC 降级、换片 10 次均通过；这些**不是** iPhone 真机锁屏/后台或 GPU 性能实测。
+  - 追加兼容性抽查：在 Windows Edge 159.0.4402.78（`CHROME_PATH` 指向系统 msedge）通过 3 项子集——VR180 真实像素/方向/边界、暂停 seek 时间码重绘、`/vr-player/` 的 Service Worker 升级/离线/隐私；复核修复后再次通过，不是全量或真机结论。
+- **阻碍与未验证项**：
+  - 无 iPhone 15 Pro 及以上、Safari、主屏幕独立模式真机，因此无法给出 iPhone 播放、锁屏解锁/来电中断、动态安全区、全屏策略、音频路由、真实触摸惯性与 8K HEVC/H.264 30/60fps 结论；`TESTING.md` 对应项保持未勾选，待真机补测。
+  - 8K 解码/纹理上限/上传/掉帧/发热没有真实测量；仅用 1024×512 H.264 合成素材及软件 WebGL 做正确性与生命周期回归。模拟 `maxTextureSize=512` 只验证应用提示分支，不是真实 8K 失败证据。
+  - 独立复核另指出：即使 `MAX_TEXTURE_SIZE` 通过，8K RGBA8 纹理约 118 MB 仍可能分配失败/OOM；本项目只在实际上传错误时提示并继续等待下一帧，未做真机内存压力测试；自动 governor 对 VFR/高刷屏使用 60Hz 封顶是保守近似，未做真机高刷校准；这些作为剩余风险保留。
+  - 不能替代 Safari/Android/macOS 设备测试；MP4 内嵌项目元数据未解析；HLS/DASH/MSE、AI 追踪/运镜、导出、NAS、字幕不在本轮。
+- **下一步**：在有 HTTPS 的真机环境完成 TESTING.md 真机项，比较原生 `<video>` 与 WebGL 性能并记录设备/编码/分辨率/掉帧/发热；据结果再调 auto governor 阈值或 Safari 全屏/安全区细节。
+
+## 验证结果摘要
+
+| 命令 | 实测结果 | 环境/备注 |
+| --- | --- | --- |
+| `npm run test:unit` | 46 通过，0 失败 | Node 24.15；纯 CPU/数学/记录/策略 |
+| `npm test` / `test:browser` | 25 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/` |
+| Edge 159 核心子集 | 3 通过，0 失败 | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
+| `npm run test:fixtures` | 已有合成视频时跳过编码；`--force` 可重生成 | FFmpeg libx264/aac；样本非用户媒体 |
+| 人工/独立复核 | 复核问题已按上文修复/记录；无伪造真机结论 | 尚未真机 |
+
+## 文件与交付说明
+
+- 交付入口：[README.md](README.md)、[index.html](index.html)、[ARCHITECTURE.md](ARCHITECTURE.md)、[TESTING.md](TESTING.md)、[sw.js](sw.js)、[manifest.webmanifest](manifest.webmanifest)、[.nojekyll](.nojekyll)，源码在 `js/`、`css/`、`assets/icons/`，测试和合成素材在 `tests/`。
+- 不修改仓库可见性、不自行启用 Pages、不上传用户媒体/密钥/本地记录；用户明确要求上传后，本轮代码提交并推送到现有 `origin/main`（不启用 Pages）。

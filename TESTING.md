@@ -1,17 +1,53 @@
-# 验收清单
+# 验收清单与执行记录
 
-以下均待执行。生成无版权依赖的合成测试素材，使用经纬网格、带方向的箭头、中心标记和两眼不同底色。勿提交用户影片。
+最后执行：2026-12-25。环境：Windows 11 专业版、Node 24.15.0、Chrome 159.0.8154.108 headless（SwiftShader 软件 WebGL）、测试服务器挂在 `/vr-player/`；另在 Edge 159.0.4402.78 通过核心 3 项子集（VR180 像素、暂停 seek、PWA 子路径）。**桌面无头自动化不算 iPhone 实测**；真机状态见下方“真机待测”，不要将未测项视为通过。
+
+合成测试素材（已随仓库提供，非用户影片）：`tests/fixtures/`。`vr180-sbs-pattern.png` / `vr180-sbs.mp4` 为左右眼不同蓝/棕底色的经纬网格，带左右方向箭头、朝上箭头、中心圆环十字和角标；`vr180-sbs-long.mp4` 是 30 秒同图案；`vr180-sbs-timecode.mp4` 每秒用红/黄绿/蓝/黄方块改变中心颜色以验证 seek 重绘；另有 `flat-16x9.mp4`、`vr360-mono.mp4`、`vr360-seam.mp4`（首/末列红蓝高对比接缝）、`audio-only.mp4`（0×0 无视频轨）、`fisheye180.mp4` 与各自图案。均由 `tests/generate-fixtures.mjs` 用原创新图案 + FFmpeg/libx264/AAC 生成，无受版权依赖。
 
 ## 可计算的基准
 
-- [ ] 未旋转时输出中心命中眼内 (0.5, 0.5)。LR 布局的左右眼分别命中整图 (0.25, 0.5)、(0.75, 0.5)。
-- [ ] VR180 正 yaw 45° 时中心眼内 u=0.75，正 pitch 30° 时 v=1/3。分别单独测试。VR360 正 yaw 45° 时 u=0.625。
-- [ ] 16:9 且水平 90° 时垂直约 58.72°。测试正前方、四边、反向布局、越界、镜头圆心、极点和接缝，断言有限值和可见性。
-- [ ] CPU 数学单测和真实 shader 像素抽样交叉验证。检查直线、方向、镜像和串眼。测试时允许少量读回，不放进生产渲染循环。
+- [x] 未旋转时输出中心命中眼内 `(0.5, 0.5)`。LR 布局左右眼分别命中整图 `(0.25, 0.5)`、`(0.75, 0.5)`。
+  - 证据：`tests/unit/projection.test.mjs`；浏览器 `VR180 SBS real pixels...` 实测中心白色标记，真实 shader 与解码双线性参考最大差 ≤8（多数点 0–1）；右眼 u=0.75。Mono/TB/BT 的 CPU 与 shader 像素对照在 `Shader parity...` 中通过。
+- [x] VR180 正 yaw 45° 中心眼内 `u=0.75`；正 pitch 30° 中心 `v=1/3`；分别单独测试；VR360 正 yaw 45° 中心 `u=0.625`。
+  - 证据：上述单测和 `VR180 SBS real pixels...`、`Projection modes...`。VR360 yaw45 像素与 CPU 映射一致。另有 yaw −41°/pitch 53° 非对称箭头采样，确认没有纵轴翻转或镜像。
+- [x] 16:9 且水平 90° 时垂直约 58.72°；正前方、四边、反向布局、越界、镜头圆心、极点和接缝，有限值与可见性。
+  - 证据：`verticalFovDegrees(90,16/9)=58.715507`；VR180 四边/四角采样可见且与参考一致；yaw 120° 越界为 `[5,8,14]` 背景不串眼；VR180 边界限制开启后中心 yaw 释放/钳制至 45°、主视锥可见；SBS RL 左右交换和右眼采样一致；VR360 yaw 180° 接缝周围点有限、可见且匹配参考；新增 `vr360-seam.mp4` 高对比接缝下中心像素同时混合首/末红蓝列（两通道 >90）并逐点匹配环绕双线性参考；鱼眼默认中心、镜头 FOV 60° 时中心/部分范围为背景、镜头圆心 (0.38,0.42)/半径 0.7 与参考一致，圆心 (0,0) 合法值 CPU/shader 一致；极点/中心奇点 CPU 有限。Poles/pole pixel 仅 CPU 层，真实 shader 在可见球面域内像素回归通过。
+- [x] CPU 数学单测和真实 shader 像素抽样交叉验证；直线、方向、镜像和串眼；允许少量读回且不进生产循环。
+  - 证据：CPU 单测 46 项；浏览器 `getReferenceChecks` 对同一 `<video>` 帧做 2D Canvas 双线性参考（参考 NDC 取实际读像素中心，VR360 镜像首末列混合，避免半像素参考偏差），对真实 `gl.readPixels` 比较；覆盖 yaw/pitch/roll、非对称箭头、LR/RL/eye、越界、VR360 接缝、鱼眼、校准偏移/旋转、Mono/TB/BT、三种观看投影；生产路径无 `getImageData`/逐帧读回，`?test=1` 钩子只供诊断。
 
-## 功能与真机
+## 自动化（桌面 Chrome、非真机）
 
-- [ ] 暂停拖动、seek、重置、缩放、横竖屏、锁屏解锁、后台恢复、切换视频十次、普通视频和不支持的编码。
-- [ ] 在 /vr-player/ 下首次加载、缓存后离线重开、资源升级、清除记录、重选文件恢复。检查网络无媒体或元数据外传。
-- [ ] Safari 与主屏幕模式分别验证全屏仍是单画面。依次试 4K、8K 30fps、8K 60fps，记录设备、系统、编码、时长、渲染尺寸、掉帧和发热。对比原生 video 与 WebGL，区分解码和渲染瓶颈。
-- [ ] 记录浏览器自动化和真机测试各自的通过、失败、跳过原因。桌面设备模拟不算 iPhone 实测。
+- [x] **暂停拖动、seek、缩放、复位、视角锁定/防误触锁、后台/可见性处理、切换视频十次、普通视频、不支持编码**（桌面自动化；真机锁屏/来电等见下）。
+  - 证据：`Mouse drag, wheel, arrow keys, double-click reset, view lock and anti-touch lock`；`Paused seek immediately redraws...`（时间码尝试 0.6/1.6/2.6/3.6 s，每次暂停 seek 后 `frameUploads` 增加、四色中心两两差异 >120）；`Transport controls...`；`Switching files 10 times...`（blob 创建 11/释放 10、`liveTextures=1`）；`WebGL context loss/restore...`；`play() rejection... bad media...`；`Phone portrait... real two-finger pinch...`；`Orientation changes...`。
+- [x] **横竖屏排版、竖屏底部抽屉/横屏侧边抽屉、DPR 限制**：竖屏 393×852 底部抽屉、横屏 852×393 右侧抽屉；固定比例自适应/16:9/21:9/4:3/1:1/9:16 与铺满、**非对称安全区 59px/34px** 下 adaptive 视口上下居中、fill 忽略安全区，画布映射无拉伸；DPR 3 下 smooth/standard/hd/ultra 预算与 auto 上限实测。自动画质期望帧率按播放倍速换算（单测 0.5×/0.75×/2×，另手动 480×270 验证 0.5× 不误降档）。
+  - 证据：`Aspect presets...`、`Phone portrait...`、`Orientation changes...`。
+- [x] **全屏为单 Canvas 画面**：桌面 Chrome 原生元素全屏 `document.fullscreenElement === #stage`，Canvas/控制条均在舞台内、隐藏 `<video>` 仅 ≤2px 目标；模拟元素全屏 API 不可用时 CSS 铺满并匹配真实像素、退出恢复。
+  - 证据：`Native container fullscreen...`、`Fullscreen: probing fails cleanly...`。
+- [x] **/vr-player/ 下首次加载、缓存后离线重开、资源升级、清除记录、重选文件恢复；检查外传**。
+  - 证据：`Sub-path service worker...` 模拟 `1.0.0→1.0.1` 旧缓存删除、离线 reload、离线选本地文件并得真实 VR180 中心像素；`window.__vrflowTest` 记录删除与 reload 无恢复；页面请求仅同源 `/vr-player/` 资源与本地 blob 媒体、全部 GET 无请求体，无外站/媒体 HTTP 请求；Service Worker 缓存不含 mp4、测试文件、blob/data/查询串。`Per-file records...` 验证同文件配置/进度恢复、新文件不继承旧配置。
+- [x] **IndexedDB 不可用、记录身份冲突/白名单**：`indexedDB=undefined` 时播放与投影正常、设置提示“本地记录暂不可用”；同元数据不同采样内容得到不同 ID；记录无 Blob/URL/字节。
+  - 证据：`IndexedDB unavailable...`、`tests/unit/storage.test.mjs`。
+- [x] **其他浏览器生命周期**：rVFC 缺失时降级 rAF（仅 `currentTime` 变化才上传）、`WEBGL_lose_context` 丢失/恢复重绘、模拟 `document.hidden` 停止出帧/恢复 capture。
+  - 证据：`requestAnimationFrame fallback...`、`WebGL context loss/restore...`；另有丢失上下文期间换片不报伪纹理上限、恢复后继续的用例。
+- [x] **特殊错误分支**：`NotAllowedError` play 拒绝显示轻触播放并可恢复；坏 MP4 显示可操作错误并返回首页；将测试实例的 `maxTextureSize` 设为 512 模拟源纹理超上限，出现“源视频超过纹理上限/降低 Canvas 输出画质不会解决”的文案。
+  - 证据：`play() rejection...`；`audio-only.mp4` 实测提示“没有可显示的视频画面”而非纹理上限。**模拟纹理上限只验证提示分支，不是 8K 解码或 GPU 实测。**
+- [x] **调试面板与时间口径**：默认隐藏；启用后显示真实源尺寸/编码/容器 fps/rVFC 实测 fps/渲染 FPS/丢帧/Canvas/WebGL 版本/纹理上限/投影、姿态、上传与着色 CPU 提交 EMA/纹理计数/帧回调/瓶颈提示；GPU 明确显示“不可用（本项目未接入 GPU 计时）”，不把 CPU 提交时间冒充 GPU。证据：`Debug panel is hidden by default...`。
+
+自动化命令与最终结果见 [PROGRESS.md](PROGRESS.md)：`npm test` 中 46 项单测 + 25 项浏览器用例全部通过；实际结果以最后一次命令输出为准（每次改动重跑）。独立复核的 7 条发现及修复记录见 PROGRESS.md 阶段 4。
+
+## 真机待测（未执行，不算通过）
+
+以下项没有 iPhone 真机/HTTPS 局域网环境，本轮保持未勾选、未伪造结果：
+
+- [ ] **真 iPhone 15 Pro 及以上 Safari 与主屏幕独立模式**分别验证全屏/铺满后仍是单画面（Canvas + 控制条），不退回原始双屏 video；锁屏/解锁、来电打断、前后台切换、旋转、动态安全区/灵动岛/地址栏、低电量/权限状态。
+- [ ] **真机播放/音频**：H.264 与 HEVC、A/V 同步、静音/实体音量键、`play()` 用户手势、暂停 seek 的体感、双指捏合/拖动/双击复位与自动隐藏手感；iOS 全屏回退提示与主屏模式表现。
+- [ ] **真机性能**：依次试 4K、8K 30fps、8K 60fps（目标源如 7680×3840 / 5760×2880 / 3840×1920、H.264 或 HEVC），记录设备/系统/编码/时长/渲染尺寸/`MAX_TEXTURE_SIZE`/掉帧/发热；同设备同素材对比原生 `<video>` 与 WebGL，区分解码、源纹理上传与输出填充，再把数值填入 PROGRESS/README。不可用“桌面无头 SwiftShader”代替。
+- [ ] **主屏幕/离线真机**：HTTPS 下首次缓存 → 飞行模式从主屏幕打开 → 离线选片/播放 → 发布新 SW 版本验证升级与旧缓存清理 → 清除网站数据后重选文件恢复/记录被清除；核对无隐私外传。
+- [ ] **其他目标浏览器**：macOS Safari、Android Chrome、Windows Edge（可另设 `CHROME_PATH` 跑同一套自动化，但不能代替真机 Safari）。
+
+## 本机未覆盖/已知边界
+
+- 未开启 GitHub Pages、未改仓库可见性或做任何上传；子路径验收由本地 `tests/serve.mjs` 模拟，真实 Pages 域名/HTTPS 行为需部署后复核。
+- 没有解析 MP4 内嵌 spherical/stereo 元数据；仅按文件名与宽高比建议。“未知”字段在调试面板显示不可用。
+- 不支持 HLS/DASH/MSE 分片网络源、转码导出、AI 追踪/运镜、NAS、字幕；不做头显/WebXR 双目渲染或 Panini 专有格式。
+- 自动化无头软件 WebGL 的约 15 fps 只用于验证自动降档路径，不代表任何真机性能。

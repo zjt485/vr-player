@@ -10,3 +10,5 @@ node_modules/
 *.hevc
 *.key
 *.pem
+!tests/fixtures/*.mp4
+!tests/fixtures/*.webm

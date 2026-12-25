@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#05070c">
+  <meta name="description" content="VRFlow：在 iPhone 与本机浏览器中本地播放 VR180、VR360 与鱼眼视频。无账户、无上传。">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="VRFlow">
+  <title>VRFlow · 本地 VR 播放器</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./assets/icons/icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <section id="homeView" class="home-view" aria-labelledby="homeTitle">
+      <header class="home-header">
+        <div class="brand">
+          <img class="brand-mark" src="./assets/icons/icon.svg" alt="" width="32" height="32">
+          <span>VRFlow</span>
+        </div>
+        <span class="privacy-pill">仅本机播放</span>
+      </header>
+
+      <div class="home-content">
+        <p class="eyebrow">本地 VR 播放器</p>
+        <h1 id="homeTitle">把沉浸画面<br>留在设备里。</h1>
+        <p class="home-lead">选择本机视频，用 WebGL 实时投影观看。视频不会上传到网络。</p>
+
+        <button id="openVideoHome" class="open-button" type="button">
+          <span class="open-button-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M10 9.2v5.6l4.8-2.8z" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="open-button-copy">
+            <strong>打开视频</strong>
+            <small>从“文件”中选择 VR 或普通视频</small>
+          </span>
+          <svg class="open-button-chevron" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+        </button>
+        <p class="drop-hint" id="dropHint">也可以把视频拖到这里</p>
+
+        <section id="resumeCard" class="resume-card" aria-labelledby="resumeName" hidden>
+          <div>
+            <p class="resume-kicker">上次播放</p>
+            <h2 id="resumeName"></h2>
+            <p id="resumeMeta" class="resume-meta"></p>
+          </div>
+          <button id="resumeBtn" class="secondary-button" type="button">重新选择文件并继续</button>
+        </section>
+
+        <div class="home-notes" aria-label="播放器说明">
+          <div class="home-note">
+            <span class="note-dot" aria-hidden="true"></span>
+            <span><strong>VR180 / VR360 / 鱼眼</strong><small>左右、上下双目可分开切换</small></span>
+          </div>
+          <div class="home-note">
+            <span class="note-dot" aria-hidden="true"></span>
+            <span><strong>纯本地读取</strong><small>无账户、无统计、无第三方脚本</small></span>
+          </div>
+          <div class="home-note">
+            <span class="note-dot" aria-hidden="true"></span>
+            <span><strong>可添加到主屏幕</strong><small>缓存静态应用后可离线打开</small></span>
+          </div>
+        </div>
+      </div>
+
+      <footer class="home-footer">
+        <button id="clearAllHome" class="quiet-button" type="button" hidden>清除本地记录</button>
+        <span id="homeStorageNote" class="home-storage-note">播放记录只保存在此浏览器</span>
+      </footer>
+
+      <div id="homeDropOverlay" class="drop-overlay" aria-hidden="true">
+        <div class="drop-overlay-inner">
+          <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7 9m5-5 5 5M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          <strong>松手打开视频</strong>
+          <span>文件只在本机播放</span>
+        </div>
+      </div>
+      <div id="homeToast" class="toast" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="playerView" class="player-view" aria-label="VR 播放器" hidden>
+      <div id="stage" class="stage">
+        <div id="canvasLayer" class="canvas-layer">
+          <div id="safeBox" class="safe-box" aria-hidden="true"></div>
+          <div id="viewport" class="viewport" tabindex="0" aria-label="视频画面。拖动改变视角，双指捏合缩放，双击复位，方向键微调。">
+            <canvas id="glCanvas" aria-label="VR 视频投影画面"></canvas>
+          </div>
+        </div>
+
+        <div id="bufferingOverlay" class="busy-overlay" role="status" aria-live="polite" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="bufferingText">缓冲中…</span>
+        </div>
+
+        <button id="playPrompt" class="play-prompt" type="button" aria-label="开始播放" hidden>
+          <span class="play-prompt-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor"><path d="M8 5.3v13.4L19 12z"/></svg>
+          </span>
+          <span>轻触播放</span>
+        </button>
+
+        <div id="errorOverlay" class="error-overlay" role="alert" hidden>
+          <div class="error-card">
+            <span class="error-mark" aria-hidden="true">!</span>
+            <h2 id="errorTitle">无法播放此视频</h2>
+            <p id="errorMessage"></p>
+            <p id="errorDetail" class="error-detail" hidden></p>
+            <div class="error-actions">
+              <button id="errorSwitchBtn" class="primary-button" type="button">换一个视频</button>
+              <button id="errorHomeBtn" class="secondary-button" type="button">返回首页</button>
+            </div>
+          </div>
+        </div>
+
+        <header id="playerHeader" class="player-top controls-chrome">
+          <button id="backBtn" class="icon-button" type="button" aria-label="返回首页" title="返回首页">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg>
+          </button>
+          <div class="title-block">
+            <div id="fileName" class="file-name">video</div>
+            <button id="formatBadge" class="format-badge" type="button" aria-label="查看或更改格式" title="查看格式设置">VR180 · SBS LR</button>
+          </div>
+          <div class="top-actions">
+            <button id="switchBtn" class="icon-button compact-label" type="button" aria-label="换一个视频" title="换片">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13m0 0-3-3m3 3-3 3M20 17H7m0 0 3-3m-3 3 3 3"/></svg>
+              <span class="button-text">换片</span>
+            </button>
+            <button id="lockBtn" class="icon-button" type="button" aria-label="锁定触控，避免误触" aria-pressed="false" title="防误触锁">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+            </button>
+            <button id="settingsBtn" class="icon-button compact-label" type="button" aria-label="打开设置" aria-expanded="false" aria-controls="settingsDrawer" title="播放设置">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h9m3 0h4M4 16h4m3 0h9"/><circle cx="15" cy="8" r="2.2"/><circle cx="9" cy="16" r="2.2"/></svg>
+              <span class="button-text">设置</span>
+            </button>
+          </div>
+        </header>
+
+        <footer id="playerFooter" class="player-bottom controls-chrome">
+          <div class="timeline-row">
+            <span id="currentTime" class="time-label">00:00</span>
+            <div class="timeline-wrap">
+              <div class="timeline-track" aria-hidden="true"></div>
+              <div id="timelineFill" class="timeline-fill" aria-hidden="true"></div>
+              <span id="abMarkerA" class="timeline-marker marker-a" aria-hidden="true" hidden>A</span>
+              <span id="abMarkerB" class="timeline-marker marker-b" aria-hidden="true" hidden>B</span>
+              <input id="seekBar" class="seek-bar" type="range" min="0" max="1" step="any" value="0" aria-label="播放进度">
+            </div>
+            <span id="duration" class="time-label">00:00</span>
+          </div>
+          <div class="transport-row">
+            <button id="rewindBtn" class="transport-button skip-button" type="button" aria-label="快退 10 秒" title="快退 10 秒">
+              <svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8V4h4"/><path d="M5.5 7.5a8 8 0 1 1-1 8.5"/></svg>
+              <span class="skip-number" aria-hidden="true">10</span>
+            </button>
+            <button id="playBtn" class="transport-button play-button" type="button" aria-label="播放" title="播放 / 暂停">
+              <svg id="playIcon" viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><path d="M8 5.3v13.4L19 12z"/></svg>
+              <svg id="pauseIcon" viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true" hidden><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>
+            </button>
+            <button id="forwardBtn" class="transport-button skip-button" type="button" aria-label="快进 10 秒" title="快进 10 秒">
+              <svg viewBox="0 0 24 24" width="27" height="27" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 8V4h-4"/><path d="M18.5 7.5a8 8 0 1 0 1 8.5"/></svg>
+              <span class="skip-number" aria-hidden="true">10</span>
+            </button>
+            <select id="speedSelect" class="speed-select" aria-label="播放速度" title="播放速度">
+              <option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option>
+              <option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+            </select>
+            <button id="resetBtn" class="transport-button" type="button" aria-label="复位视角" title="复位视角">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7"/><path d="M4 4v4.7h4.7"/></svg>
+            </button>
+            <button id="muteBtn" class="transport-button" type="button" aria-label="静音" aria-pressed="false" title="静音">
+              <svg id="muteIcon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="m16 9 5 6m0-6-5 6"/></svg>
+              <svg id="volumeIcon" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6m2.6-8.5a8 8 0 0 1 0 11"/></svg>
+            </button>
+            <button id="fullscreenBtn" class="transport-button" type="button" aria-label="进入全屏" aria-pressed="false" title="全屏">
+              <svg id="fullscreenIcon" viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></svg>
+              <svg id="exitFullscreenIcon" viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/></svg>
+            </button>
+          </div>
+        </footer>
+
+        <div id="lockBadge" class="lock-badge" hidden>
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+          <span>触控已锁定</span>
+          <button id="unlockBtn" type="button">解锁</button>
+        </div>
+
+        <button id="drawerScrim" class="drawer-scrim" type="button" aria-label="关闭设置" tabindex="-1"></button>
+
+        <aside id="settingsDrawer" class="settings-drawer" aria-label="播放设置" aria-hidden="true" inert>
+          <div class="drawer-grabber" aria-hidden="true"></div>
+          <header class="drawer-header">
+            <h2>播放设置</h2>
+            <button id="closeSettingsBtn" class="icon-button" type="button" aria-label="关闭设置" title="关闭设置">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </header>
+          <div id="settingsScroll" class="drawer-scroll" tabindex="-1">
+            <section class="setting-section" aria-labelledby="formatSectionTitle">
+              <h3 id="formatSectionTitle">画面格式</h3>
+              <div id="detectionBox" class="detection-box">
+                <div class="detection-top">
+                  <span class="section-mini">自动识别</span>
+                  <span id="detectionConfidence" class="confidence-tag">较可信</span>
+                </div>
+                <p id="detectionSummary" class="detection-summary">VR180 · SBS LR</p>
+                <p id="detectionReasons" class="detection-reasons"></p>
+                <button id="applySuggestionBtn" class="text-button" type="button" hidden>采用自动建议</button>
+              </div>
+
+              <label class="field-row" for="projectionSelect">
+                <span>投影</span>
+                <select id="projectionSelect">
+                  <option value="flat">平面视频 Flat</option>
+                  <option value="vr180" selected>VR180 半等距柱状</option>
+                  <option value="vr360">VR360 等距柱状</option>
+                  <option value="fisheye">等距鱼眼（180° / 自定义）</option>
+                </select>
+              </label>
+              <label class="field-row" for="layoutSelect">
+                <span>双目布局</span>
+                <select id="layoutSelect">
+                  <option value="mono">单目 Mono</option>
+                  <option value="sbs-lr" selected>左右 SBS · 左左（LR）</option>
+                  <option value="sbs-rl">左右 SBS · 右左（RL）</option>
+                  <option value="tb">上下 TB · 左上（TB / OU）</option>
+                  <option value="bt">上下 BT · 下左（BT）</option>
+                </select>
+              </label>
+              <fieldset class="eye-fieldset">
+                <legend>显示眼别</legend>
+                <div class="segmented">
+                  <label><input type="radio" name="eye" value="left" checked><span>左眼</span></label>
+                  <label><input type="radio" name="eye" value="right"><span>右眼</span></label>
+                </div>
+              </fieldset>
+              <label class="field-row" for="viewModeSelect">
+                <span>观看投影</span>
+                <select id="viewModeSelect">
+                  <option value="rectilinear" selected>直线透视（标准）</option>
+                  <option value="cylindrical">低畸变（柱面）</option>
+                  <option value="raw">原始对照</option>
+                </select>
+              </label>
+              <p class="field-help">“原始对照”按当前布局直接对照源画面，保留像素宽高比，不应用相机视角。</p>
+            </section>
+
+            <section class="setting-section" aria-labelledby="viewSectionTitle">
+              <h3 id="viewSectionTitle">视角</h3>
+              <label class="range-field" for="hfovRange">
+                <span class="range-label"><span>水平视场角</span><output id="hfovValue">90°</output></span>
+                <input id="hfovRange" type="range" min="40" max="130" step="1" value="90" aria-label="水平视场角">
+              </label>
+              <label class="range-field" for="yawRange">
+                <span class="range-label"><span>水平 Yaw</span><output id="yawValue">0°</output></span>
+                <input id="yawRange" type="range" min="-180" max="180" step="1" value="0" aria-label="水平视角 Yaw">
+              </label>
+              <label class="range-field" for="pitchRange">
+                <span class="range-label"><span>俯仰 Pitch</span><output id="pitchValue">0°</output></span>
+                <input id="pitchRange" type="range" min="-90" max="90" step="1" value="0" aria-label="俯仰视角 Pitch">
+              </label>
+              <label class="range-field" for="rollRange">
+                <span class="range-label"><span>旋转 Roll</span><output id="rollValue">0°</output></span>
+                <input id="rollRange" type="range" min="-180" max="180" step="1" value="0" aria-label="旋转视角 Roll">
+              </label>
+              <div class="toggle-list">
+                <label class="switch-row">
+                  <span><strong>视角锁定</strong><small>忽略拖动、捏合、滚轮与方向键</small></span>
+                  <input id="viewLockedToggle" type="checkbox" role="switch">
+                </label>
+                <label class="switch-row">
+                  <span><strong>VR180 边界限制</strong><small>限制中心视线，避开半球外黑边</small></span>
+                  <input id="vr180LimitToggle" type="checkbox" role="switch">
+                </label>
+              </div>
+            </section>
+
+            <section class="setting-section" aria-labelledby="calibrationSectionTitle">
+              <h3 id="calibrationSectionTitle">镜头与画面校准</h3>
+              <div id="lensGroup" class="lens-group">
+                <label class="range-field" for="lensFovRange">
+                  <span class="range-label"><span>鱼眼镜头视场角</span><output id="lensFovValue">180°</output></span>
+                  <input id="lensFovRange" type="range" min="60" max="220" step="1" value="180" aria-label="鱼眼镜头视场角">
+                </label>
+                <div class="range-pair">
+                  <label class="range-field" for="lensCenterXRange">
+                    <span class="range-label"><span>镜头圆心 X</span><output id="lensCenterXValue">0.50</output></span>
+                    <input id="lensCenterXRange" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="镜头圆心 X">
+                  </label>
+                  <label class="range-field" for="lensCenterYRange">
+                    <span class="range-label"><span>镜头圆心 Y</span><output id="lensCenterYValue">0.50</output></span>
+                    <input id="lensCenterYRange" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="镜头圆心 Y">
+                  </label>
+                </div>
+                <label class="range-field" for="lensRadiusRange">
+                  <span class="range-label"><span>有效半径（× 半眼高）</span><output id="lensRadiusValue">1.00</output></span>
+                  <input id="lensRadiusRange" type="range" min="0.2" max="1.5" step="0.01" value="1" aria-label="鱼眼有效半径">
+                </label>
+                <button id="fisheyePresetBtn" class="secondary-button full-width" type="button">恢复 180° 与居中圆形标定</button>
+              </div>
+              <label class="range-field" for="offsetXRange">
+                <span class="range-label"><span>画面偏移 X（向右为正）</span><output id="offsetXValue">0.00</output></span>
+                <input id="offsetXRange" type="range" min="-0.25" max="0.25" step="0.01" value="0" aria-label="画面偏移 X">
+              </label>
+              <label class="range-field" for="offsetYRange">
+                <span class="range-label"><span>画面偏移 Y（向上为正）</span><output id="offsetYValue">0.00</output></span>
+                <input id="offsetYRange" type="range" min="-0.25" max="0.25" step="0.01" value="0" aria-label="画面偏移 Y">
+              </label>
+              <label class="range-field" for="imageRotationRange">
+                <span class="range-label"><span>画面旋转</span><output id="imageRotationValue">0°</output></span>
+                <input id="imageRotationRange" type="range" min="-180" max="180" step="1" value="0" aria-label="画面旋转">
+              </label>
+              <label class="range-field" for="sensitivityRange">
+                <span class="range-label"><span>手势灵敏度</span><output id="sensitivityValue">1.00×</output></span>
+                <input id="sensitivityRange" type="range" min="0.3" max="2.5" step="0.05" value="1" aria-label="手势灵敏度">
+              </label>
+            </section>
+
+            <section class="setting-section" aria-labelledby="displaySectionTitle">
+              <h3 id="displaySectionTitle">显示与播放</h3>
+              <label class="field-row" for="aspectSelect">
+                <span>显示区域</span>
+                <select id="aspectSelect">
+                  <option value="adaptive" selected>自适应舞台</option>
+                  <option value="16:9">16:9</option>
+                  <option value="21:9">21:9</option>
+                  <option value="4:3">4:3</option>
+                  <option value="1:1">1:1</option>
+                  <option value="9:16">9:16</option>
+                  <option value="fill">铺满舞台（横屏）</option>
+                </select>
+              </label>
+              <label class="field-row" for="qualitySelect">
+                <span>画质</span>
+                <select id="qualitySelect">
+                  <option value="auto" selected>自动（动态）</option>
+                  <option value="smooth">流畅（≤720p）</option>
+                  <option value="standard">标准（≤1080p）</option>
+                  <option value="hd">高清（≤1440p）</option>
+                  <option value="ultra">极致（≤2160p）</option>
+                </select>
+              </label>
+              <p class="field-help">画质只限制输出 Canvas 的像素预算，不会缩小源视频纹理。8K 上传受 GPU 纹理上限限制。</p>
+              <div class="toggle-list">
+                <label class="switch-row">
+                  <span><strong>单曲循环</strong><small>播放结束后从头开始</small></span>
+                  <input id="loopToggle" type="checkbox" role="switch">
+                </label>
+                <label class="switch-row">
+                  <span><strong>显示性能面板</strong><small>默认隐藏；显示真实可测指标</small></span>
+                  <input id="debugToggle" type="checkbox" role="switch">
+                </label>
+              </div>
+            </section>
+
+            <section class="setting-section" aria-labelledby="abSectionTitle">
+              <h3 id="abSectionTitle">A–B 区间循环</h3>
+              <p id="abStatus" class="ab-status">A --:-- · B --:--</p>
+              <div class="button-row">
+                <button id="setABtn" class="secondary-button" type="button">设 A 为当前</button>
+                <button id="setBBtn" class="secondary-button" type="button">设 B 为当前</button>
+              </div>
+              <div class="toggle-list">
+                <label class="switch-row">
+                  <span><strong>AB 区间循环</strong><small>到达 B 点后回到 A 点</small></span>
+                  <input id="abLoopToggle" type="checkbox" role="switch" disabled>
+                </label>
+              </div>
+              <button id="clearABBtn" class="quiet-button" type="button">清除 A / B 点</button>
+            </section>
+
+            <section class="setting-section settings-footer" aria-labelledby="privacySectionTitle">
+              <h3 id="privacySectionTitle">音量与本地记录</h3>
+              <p class="field-help">系统音量无法由网页直接控制，请使用实体音量键；这里提供静音切换。</p>
+              <p class="field-help">播放进度、投影与镜头参数只保存在当前浏览器的 IndexedDB；不会保存视频文件，也不会上传文件名或历史。</p>
+              <p id="storageState" class="storage-state">本地记录可用</p>
+              <button id="clearDataBtn" class="quiet-button danger-text" type="button">清除全部本地记录</button>
+            </section>
+          </div>
+        </aside>
+
+        <aside id="debugPanel" class="debug-panel" aria-label="性能调试面板" hidden>
+          <header>
+            <h2>性能与画面调试</h2>
+            <button id="closeDebugBtn" class="debug-close" type="button" aria-label="关闭性能面板">×</button>
+          </header>
+          <dl id="debugMetrics" class="debug-metrics"></dl>
+          <p class="debug-note">上传 / 着色为 JavaScript CPU 提交耗时，不含 GPU；本项目未接入 GPU 计时，因此 GPU 耗时明确显示“不可用”，不会把 CPU 提交时间当作 GPU 耗时。</p>
+        </aside>
+
+        <div id="playerToast" class="toast" role="status" aria-live="polite"></div>
+      </div>
+    </section>
+  </div>
+
+  <video id="video" class="media-source" playsinline webkit-playsinline preload="metadata" aria-hidden="true" tabindex="-1"></video>
+  <input id="fileInput" type="file" accept="video/*,.mp4,.m4v,.mov,.mkv,.webm,.avi,.3gp" hidden>
+
+  <dialog id="confirmDialog" class="confirm-dialog" aria-labelledby="confirmTitle" aria-describedby="confirmMessage">
+    <h2 id="confirmTitle">清除全部本地记录？</h2>
+    <p id="confirmMessage">将删除此浏览器中保存的播放进度和画面设置，不会删除任何视频文件，也不影响离线应用缓存。</p>
+    <div class="confirm-actions">
+      <button id="confirmCancelBtn" class="secondary-button" type="button">取消</button>
+      <button id="confirmAcceptBtn" class="primary-button danger-button" type="button">清除记录</button>
+    </div>
+  </dialog>
+
+  <noscript>
+    <div class="noscript-message">VRFlow 需要启用 JavaScript 才能在本地解码和投影视频。</div>
+  </noscript>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
