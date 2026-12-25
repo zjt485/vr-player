@@ -1,5 +1,5 @@
 /* VRFlow static app-shell service worker. No media, blobs, range requests or user data are cached. */
-const CACHE_VERSION = '1.0.6';
+const CACHE_VERSION = '1.1.0';
 const CACHE_PREFIX = 'vrflow-static-';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
@@ -24,6 +24,7 @@ const ASSET_PATHS = [
   './js/gestures.js',
   './js/renderer.js',
   './js/mp4probe.js',
+  './js/calibration.js',
   './js/shaders/vertex.glsl',
   './js/shaders/fragment.glsl',
 ];

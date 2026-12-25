@@ -194,7 +194,9 @@ export class Renderer {
       uLayout: gl.getUniformLocation(program, 'uLayout'),
       uEye: gl.getUniformLocation(program, 'uEye'),
       uViewMode: gl.getUniformLocation(program, 'uViewMode'),
+      uViewParams: gl.getUniformLocation(program, 'uViewParams'),
       uLens: gl.getUniformLocation(program, 'uLens'),
+      uLensExtra: gl.getUniformLocation(program, 'uLensExtra'),
       uCalibration: gl.getUniformLocation(program, 'uCalibration'),
     };
     this.texture = null;
@@ -401,9 +403,11 @@ export class Renderer {
     gl.uniform1i(u.uLayout, params.layout);
     gl.uniform1i(u.uEye, params.eye);
     gl.uniform1i(u.uViewMode, params.viewMode);
+    gl.uniform2f(u.uViewParams, params.paniniD ?? 1, params.paniniSqueeze ?? 0);
     gl.uniform4f(
       u.uLens, params.lensCenterX, params.lensCenterY, params.lensRadius, params.lensHalfFov,
     );
+    gl.uniform2f(u.uLensExtra, params.lensModel ?? 0, params.lensCrop ?? 1);
     gl.uniform3f(u.uCalibration, params.offsetX, params.offsetY, params.imageRotation);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);

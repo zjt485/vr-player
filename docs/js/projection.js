@@ -62,18 +62,36 @@ export function projectDirectionToEye(direction, config, eyeAspect) {
   }
 
   if (projection === 'fisheye') {
-    const halfFov = clamp(Number(config.lensFov) || 180, 60, 220) * DEG2RAD / 2;
+    const model = config.lensModel || 'equidistant';
+    const rawHalf = clamp(Number(config.lensFov) || 180, 60, 220) * DEG2RAD / 2;
+    const halfFov = model === 'orthographic' ? Math.min(rawHalf, Math.PI / 2) : rawHalf;
     const theta = Math.acos(clamp(-dz, -1, 1));
     if (theta > halfFov + EPS) return { valid: false };
     const rawCx = Number(config.lensCenterX);
     const rawCy = Number(config.lensCenterY);
     const rawRadius = Number(config.lensRadius);
+    const rawCrop = Number(config.lensCrop);
     const cx = Number.isFinite(rawCx) ? clamp(rawCx, 0, 1) : 0.5;
     const cy = Number.isFinite(rawCy) ? clamp(rawCy, 0, 1) : 0.5;
     const radius = Number.isFinite(rawRadius) ? Math.max(0.05, rawRadius) : 1;
+    const crop = Number.isFinite(rawCrop) ? clamp(rawCrop, 0.2, 1) : 1;
     if (theta < 1e-5) return { valid: true, u: cx, v: cy, radial: 0 };
     const sinTheta = Math.sqrt(Math.max(0, 1 - dz * dz));
-    const radial = clamp(theta / halfFov, 0, 1);
+    let radial;
+    if (model === 'equisolid') {
+      radial = Math.sin(theta / 2) / Math.max(Math.sin(halfFov / 2), 1e-6);
+    } else if (model === 'stereographic') {
+      const clampedHalf = Math.min(halfFov, Math.PI * 0.95);
+      if (theta > clampedHalf + EPS) return { valid: false };
+      radial = Math.tan(theta / 2) / Math.max(Math.tan(clampedHalf / 2), 1e-6);
+    } else if (model === 'orthographic') {
+      radial = Math.sin(theta) / Math.max(Math.sin(halfFov), 1e-6);
+    } else {
+      // Equidistant fisheye: r = f * theta
+      radial = theta / Math.max(halfFov, 1e-6);
+    }
+    if (radial > crop + EPS) return { valid: false };
+    radial = clamp(radial, 0, 1);
     return {
       valid: true,
       u: cx + 0.5 * radius * radial * (dx / sinTheta) / Math.max(eyeAspect, 1e-6),
@@ -157,6 +175,8 @@ export function computeSourceUv(ndcX, ndcY, state) {
   }
 
   const config = { ...state, aspect };
+  // Pipeline: screen NDC -> output projection inverse -> camera pose rotation
+  //           -> input lens projection -> calibration -> source texture UV.
   const direction = getCameraRay(ndcX, ndcY, {
     aspect,
     hfov: state.hfov,
@@ -164,7 +184,10 @@ export function computeSourceUv(ndcX, ndcY, state) {
     pitch: state.pitch || 0,
     roll: state.roll || 0,
     viewMode: state.viewMode || 'rectilinear',
+    paniniD: state.paniniD ?? 1,
+    paniniSqueeze: state.paniniSqueeze ?? 0,
   });
+  if (!direction) return { valid: false };
   const projected = projectDirectionToEye(direction, config, eyeAspect);
   if (!projected.valid) return { valid: false };
   const calibrated = applyImageCalibration(projected.u, projected.v, config, eyeAspect);
@@ -205,4 +228,61 @@ export function fovDegreesToRadians(value) {
 
 export function radiansToFovDegrees(value) {
   return value * RAD2DEG;
+}
+
+/**
+ * Sample the current viewport's mapped footprint inside the selected eye
+ * rectangle (eyeU, eyeV in [0, 1]). Pure CPU math using computeSourceUv();
+ * no GPU readback or video pixel traversal.
+ */
+export function computeViewportCoverage(state, gridSize = 24) {
+  const n = Math.max(8, Math.floor(gridSize));
+  let validCount = 0;
+  const total = n * n;
+  let minU = 1;
+  let maxU = 0;
+  let minV = 1;
+  let maxV = 0;
+  const cells = new Set();
+  const bins = 16;
+  for (let iy = 0; iy < n; iy += 1) {
+    const ndcY = 1 - ((iy + 0.5) / n) * 2;
+    for (let ix = 0; ix < n; ix += 1) {
+      const ndcX = ((ix + 0.5) / n) * 2 - 1;
+      const sample = computeSourceUv(ndcX, ndcY, state);
+      if (!sample.valid) continue;
+      validCount += 1;
+      const u = clamp(sample.eyeU, 0, 1);
+      const v = clamp(sample.eyeV, 0, 1);
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+      const bu = Math.min(bins - 1, Math.floor(u * bins));
+      const bv = Math.min(bins - 1, Math.floor(v * bins));
+      cells.add(bv * bins + bu);
+    }
+  }
+  const perimeter = [];
+  const edgeSteps = 14;
+  const pushEdge = (x0, y0, x1, y1) => {
+    for (let i = 0; i < edgeSteps; i += 1) {
+      const t = i / edgeSteps;
+      const sample = computeSourceUv(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, state);
+      perimeter.push(sample.valid ? [clamp(sample.eyeU, 0, 1), clamp(sample.eyeV, 0, 1)] : null);
+    }
+  };
+  pushEdge(-1, 1, 1, 1);
+  pushEdge(1, 1, 1, -1);
+  pushEdge(1, -1, -1, -1);
+  pushEdge(-1, -1, -1, 1);
+  const center = computeSourceUv(0, 0, state);
+  return {
+    validFraction: validCount / total,
+    blackBorderFraction: 1 - validCount / total,
+    sourceCoverage: cells.size / (bins * bins),
+    bounds: validCount > 0 ? { minU, maxU, minV, maxV } : null,
+    center: center.valid ? [clamp(center.eyeU, 0, 1), clamp(center.eyeV, 0, 1)] : null,
+    perimeter,
+  };
 }

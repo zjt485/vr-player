@@ -133,11 +133,14 @@ export class MediaPlayer extends EventTarget {
     return this.play();
   }
 
-  seek(seconds) {
+  seek(seconds, { fast = false } = {}) {
     const end = this.seekableEnd;
     if (!(end > 0) || !Number.isFinite(seconds)) return false;
     const target = Math.max(0, Math.min(end, seconds));
     try {
+      if (fast && typeof this.video.fastSeek === "function") {
+        try { this.video.fastSeek(target); return true; } catch { /* precise fallback */ }
+      }
       this.video.currentTime = target;
       return true;
     } catch {

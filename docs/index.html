@@ -125,7 +125,10 @@
           </button>
           <div class="title-block">
             <div id="fileName" class="file-name">video</div>
-            <button id="formatBadge" class="format-badge" type="button" aria-label="查看或更改格式" title="查看格式设置">VR180 · SBS LR</button>
+            <div class="badge-row">
+              <button id="formatBadge" class="format-badge" type="button" aria-label="查看或更改格式" title="查看格式设置">VR180 · SBS LR</button>
+              <span id="fovReadout" class="fov-readout" aria-label="当前水平与垂直视场角">H 90° · V 59°</span>
+            </div>
           </div>
           <div class="top-actions">
             <button id="switchBtn" class="icon-button compact-label" type="button" aria-label="换一个视频" title="换片">
@@ -146,6 +149,11 @@
           <div class="timeline-row">
             <span id="currentTime" class="time-label">00:00</span>
             <div class="timeline-wrap">
+              <div id="seekPreview" class="seek-preview" hidden aria-hidden="true">
+                <canvas id="seekThumbCanvas" class="seek-thumb-canvas" width="160" height="90" hidden></canvas>
+                <span id="seekPreviewTime" class="seek-preview-time">00:00</span>
+                <span id="seekPreviewNote" class="seek-preview-note" hidden></span>
+              </div>
               <div class="timeline-track" aria-hidden="true"></div>
               <div id="timelineFill" class="timeline-fill" aria-hidden="true"></div>
               <span id="abMarkerA" class="timeline-marker marker-a" aria-hidden="true" hidden>A</span>
@@ -188,6 +196,11 @@
             </button>
           </div>
         </footer>
+
+        <div id="fovMinimapWrap" class="fov-minimap" aria-label="当前观看区域在原始单眼画面中的位置" hidden>
+          <canvas id="fovMinimap" width="128" height="96"></canvas>
+          <span id="fovMinimapLabel" class="fov-minimap-label">单眼视区</span>
+        </div>
 
         <div id="lockBadge" class="lock-badge" hidden>
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -244,17 +257,46 @@
                   <label><input type="radio" name="eye" value="right"><span>右眼</span></label>
                 </div>
               </fieldset>
+              <div class="preset-block" aria-label="一键观影预设">
+                <div class="preset-head">
+                  <span class="section-mini">一键观影预设</span>
+                  <span id="defaultPresetStatus" class="preset-default-tag">默认：标准</span>
+                </div>
+                <div class="preset-grid" id="presetGrid">
+                  <button class="preset-chip" type="button" data-preset="standard-cinema" aria-pressed="false"><strong>标准电影</strong><small>Panini 120° · 16:9</small></button>
+                  <button class="preset-chip" type="button" data-preset="portrait-natural" aria-pressed="false"><strong>人物自然</strong><small>立体 110° · 4:3</small></button>
+                  <button class="preset-chip" type="button" data-preset="wide-cinema" aria-pressed="false"><strong>广角观影</strong><small>Panini 145° · 16:9</small></button>
+                  <button class="preset-chip" type="button" data-preset="full-scene" aria-pressed="false"><strong>完整场景</strong><small>柱面 160° · 1:1</small></button>
+                  <button class="preset-chip" type="button" data-preset="raw-eye" aria-pressed="false"><strong>原始对照</strong><small>完整单眼原图</small></button>
+                </div>
+                <div class="button-row preset-actions">
+                  <button id="undoPresetBtn" class="secondary-button" type="button" disabled>撤销预设</button>
+                  <button id="setDefaultPresetBtn" class="secondary-button" type="button">设为全局默认</button>
+                </div>
+              </div>
               <button id="cinemaPreset" class="secondary-button" type="button">人物观影 · 柱面 125° · 4:3</button>
-              <p class="field-help">减少边缘拉伸，保留更多上下画面。两侧会留黑，点按钮可撤销。</p>
+              <p class="field-help">播放中可即时切换预设、撤销或设为新片默认，下方仍保留全部手动高级参数。</p>
               <label class="field-row" for="viewModeSelect">
                 <span>观看投影</span>
                 <select id="viewModeSelect">
                   <option value="rectilinear" selected>直线透视（标准）</option>
+                  <option value="panini">通用 Panini（广角电影）</option>
+                  <option value="stereographic">立体投影（人物自然）</option>
                   <option value="cylindrical">低畸变（柱面）</option>
                   <option value="raw">原始对照</option>
                 </select>
               </label>
-              <p class="field-help">“原始对照”按当前布局直接对照源画面，保留像素宽高比，不应用相机视角。</p>
+              <div id="paniniGroup" class="lens-group" hidden>
+                <label class="range-field" for="paniniDRange">
+                  <span class="range-label"><span>Panini 压缩参数 d</span><output id="paniniDValue">1.00</output></span>
+                  <input id="paniniDRange" type="range" min="0" max="2" step="0.05" value="1" aria-label="Panini 压缩参数 d">
+                </label>
+                <label class="range-field" for="paniniSqueezeRange">
+                  <span class="range-label"><span>Panini 垂直修正</span><output id="paniniSqueezeValue">0.00</output></span>
+                  <input id="paniniSqueezeRange" type="range" min="0" max="1" step="0.05" value="0" aria-label="Panini 垂直修正">
+                </label>
+              </div>
+              <p class="field-help">Panini 适合广角电影（保持竖直线且减轻边缘拉伸）；立体投影保持局部人物比例自然；“原始对照”直接显示单眼源画面。</p>
             </section>
 
             <section class="setting-section" aria-labelledby="viewSectionTitle">
@@ -289,7 +331,17 @@
 
             <section class="setting-section" aria-labelledby="calibrationSectionTitle">
               <h3 id="calibrationSectionTitle">镜头与画面校准</h3>
+              <p id="eyeCalibNote" class="storage-state">当前校准眼别：左眼（切换眼别后可分别微调并逐片保存）</p>
               <div id="lensGroup" class="lens-group">
+                <label class="field-row" for="lensModelSelect">
+                  <span>鱼眼镜头模型</span>
+                  <select id="lensModelSelect">
+                    <option value="equidistant" selected>等距鱼眼（Equidistant）</option>
+                    <option value="equisolid">等立体角鱼眼（Equisolid）</option>
+                    <option value="stereographic">立体鱼眼（Stereographic）</option>
+                    <option value="orthographic">正交鱼眼（Orthographic）</option>
+                  </select>
+                </label>
                 <label class="range-field" for="lensFovRange">
                   <span class="range-label"><span>鱼眼镜头视场角</span><output id="lensFovValue">180°</output></span>
                   <input id="lensFovRange" type="range" min="60" max="220" step="1" value="180" aria-label="鱼眼镜头视场角">
@@ -308,7 +360,19 @@
                   <span class="range-label"><span>有效半径（× 半眼高）</span><output id="lensRadiusValue">1.00</output></span>
                   <input id="lensRadiusRange" type="range" min="0.2" max="1.5" step="0.01" value="1" aria-label="鱼眼有效半径">
                 </label>
-                <button id="fisheyePresetBtn" class="secondary-button full-width" type="button">恢复 180° 与居中圆形标定</button>
+                <label class="range-field" for="lensCropRange">
+                  <span class="range-label"><span>有效裁剪范围</span><output id="lensCropValue">1.00</output></span>
+                  <input id="lensCropRange" type="range" min="0.2" max="1" step="0.01" value="1" aria-label="鱼眼有效裁剪范围">
+                </label>
+                <div class="button-row">
+                  <button id="autoCalibBtn" class="secondary-button" type="button">分析镜头圆域</button>
+                  <button id="fisheyePresetBtn" class="secondary-button" type="button">恢复默认标定</button>
+                </div>
+                <p id="autoCalibResult" class="field-help" hidden></p>
+                <div id="autoCalibActions" class="button-row" hidden>
+                  <button id="applyAutoCalibBtn" class="secondary-button" type="button">应用校准建议</button>
+                  <button id="undoAutoCalibBtn" class="secondary-button" type="button">撤销</button>
+                </div>
               </div>
               <label class="range-field" for="offsetXRange">
                 <span class="range-label"><span>画面偏移 X（向右为正）</span><output id="offsetXValue">0.00</output></span>
@@ -322,6 +386,7 @@
                 <span class="range-label"><span>画面旋转</span><output id="imageRotationValue">0°</output></span>
                 <input id="imageRotationRange" type="range" min="-180" max="180" step="1" value="0" aria-label="画面旋转">
               </label>
+              <button id="copyEyeCalibBtn" class="secondary-button full-width" type="button">复制当前眼校准到另一眼</button>
               <label class="range-field" for="sensitivityRange">
                 <span class="range-label"><span>手势灵敏度</span><output id="sensitivityValue">1.00×</output></span>
                 <input id="sensitivityRange" type="range" min="0.3" max="2.5" step="0.05" value="1" aria-label="手势灵敏度">
@@ -329,7 +394,25 @@
             </section>
 
             <section class="setting-section" aria-labelledby="displaySectionTitle">
-              <h3 id="displaySectionTitle">显示与播放</h3>
+              <h3 id="displaySectionTitle">取景与显示</h3>
+              <fieldset class="eye-fieldset">
+                <legend>取景模式</legend>
+                <div class="segmented" id="framingSegmented">
+                  <label><input type="radio" name="framingMode" value="full-scene"><span>完整场景</span></label>
+                  <label><input type="radio" name="framingMode" value="smart" checked><span>智能适配</span></label>
+                  <label><input type="radio" name="framingMode" value="immersive"><span>沉浸全屏</span></label>
+                </div>
+              </fieldset>
+              <p class="field-help">完整场景优先保留视野并允许合理黑边；智能适配平衡人物比例与可视范围；沉浸全屏优先铺满屏幕。</p>
+              <div class="button-row">
+                <button id="rawToggleBtn" class="secondary-button" type="button" aria-pressed="false">查看完整单眼</button>
+                <button id="quickAspectBtn" class="secondary-button" type="button">切换比例 · 自适应</button>
+              </div>
+              <p id="framingMetrics" class="storage-state">源尺寸 -- · 单眼 -- · H 90° / V 59°</p>
+              <label class="switch-row">
+                <span><strong>显示单眼视区位置</strong><small>在画面右上角标出当前观看区域在单眼源图中的位置</small></span>
+                <input id="minimapToggle" type="checkbox" role="switch">
+              </label>
               <label class="field-row" for="aspectSelect">
                 <span>显示区域</span>
                 <select id="aspectSelect">
@@ -342,6 +425,15 @@
                   <option value="fill">铺满舞台（横屏）</option>
                 </select>
               </label>
+              <label class="field-row" for="seekMode">
+                <span>进度条定位</span>
+                <select id="seekMode">
+                  <option value="auto">自动（4K 以上就近定位）</option>
+                  <option value="exact">精准（按指定时间）</option>
+                  <option value="fast">快速（允许偏差）</option>
+                </select>
+              </label>
+              <p class="field-help">自动模式为 4K 及以上视频选择半秒内的关键帧；快速模式放宽至 1 秒，无索引时由浏览器快速定位。拖动优先显示已播放过的画面缓存，4K 以下支持按需缩略图。</p>
               <label class="field-row" for="qualitySelect">
                 <span>画质</span>
                 <select id="qualitySelect">
