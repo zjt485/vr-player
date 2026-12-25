@@ -10,6 +10,8 @@ export const DEFAULT_STATE = Object.freeze({
   layout: 'sbs-lr',
   eye: 'left',
   viewMode: 'rectilinear',
+  paniniD: 1,
+  paniniSqueeze: 0,
   hfov: 90,
   yaw: 0,
   pitch: 0,
@@ -52,6 +54,8 @@ export const LAYOUT_LABELS = Object.freeze({
 export const VIEW_MODE_LABELS = Object.freeze({
   rectilinear: '直线透视（标准）',
   cylindrical: '低畸变（柱面）',
+  panini: '通用 Panini（广角电影）',
+  stereographic: '立体投影（人物自然）',
   raw: '原始对照',
 });
 
@@ -83,14 +87,21 @@ export const QUALITY_LABELS = Object.freeze({
 
 export const PROJECTION_CODES = Object.freeze({ flat: 0, vr180: 1, vr360: 2, fisheye: 3 });
 export const LAYOUT_CODES = Object.freeze({ mono: 0, 'sbs-lr': 1, 'sbs-rl': 2, tb: 3, bt: 4 });
-export const VIEW_MODE_CODES = Object.freeze({ rectilinear: 0, cylindrical: 1, raw: 2 });
+export const VIEW_MODE_CODES = Object.freeze({
+  rectilinear: 0,
+  cylindrical: 1,
+  raw: 2,
+  panini: 3,
+  stereographic: 4,
+});
 export const EYE_CODES = Object.freeze({ left: 0, right: 1 });
 
 export const PLAYBACK_RATES = Object.freeze([0.5, 0.75, 1, 1.25, 1.5, 2]);
 export const AUTO_QUALITY_STEPS = Object.freeze(['smooth', 'standard', 'hd', 'ultra']);
 
 export const PERSISTED_CONFIG_KEYS = Object.freeze([
-  'projection', 'layout', 'eye', 'viewMode', 'hfov', 'yaw', 'pitch', 'roll',
+  'projection', 'layout', 'eye', 'viewMode', 'paniniD', 'paniniSqueeze',
+  'hfov', 'yaw', 'pitch', 'roll',
   'lensFov', 'lensCenterX', 'lensCenterY', 'lensRadius', 'offsetX', 'offsetY',
   'imageRotation', 'sensitivity', 'aspectMode', 'quality', 'loop', 'abA', 'abB',
   'abEnabled', 'vr180Limit', 'viewLocked', 'muted', 'playbackRate',

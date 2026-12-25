@@ -41,28 +41,96 @@ export function normalizeDirection(direction) {
   return [x / length, y / length, z / length];
 }
 
+export function maxHfovForViewMode(viewMode = 'rectilinear') {
+  if (viewMode === 'panini' || viewMode === 'stereographic' || viewMode === 'cylindrical') {
+    return 165;
+  }
+  return 130;
+}
+
+function safePaniniHalfFov(halfHfov, d) {
+  const maxHalf = d > 1 ? Math.acos(-1 / d) - 0.01 : Math.PI - 0.02;
+  return clamp(halfHfov, 0.001, Math.min(Math.PI - 0.02, maxHalf));
+}
+
 /**
- * Convert screen NDC (x right, y up) to a view-space ray. hFov is degrees
- * and aspect is display width / display height.
- * Rectilinear: vFov = 2 * atan(tan(hFov / 2) / aspect).
- * Cylindrical: horizontal angle is linear in NDC and the vertical component
- * is ndc.y * (hFov / 2) / aspect, so vFov = 2 * atan((hFov / 2) / aspect).
+ * Output viewing projection inverse transform:
+ *   screen NDC (x right, y up) -> camera-space unit ray (or invalid outside domain).
+ *
+ * Supported output projections (all independent of input lens model):
+ * - rectilinear:   u = x * tan(h), v = y * tan(h) / aspect, ray = normalize(u, v, -1)
+ * - cylindrical:   angle = x * h, ray = normalize(sin(angle), y * h / aspect, -cos(angle))
+ * - panini:        General Panini (Sharpless/Postle) with compression d in [0, 2]
+ *                  and optional vertical correction squeeze in [0, 1].
+ *                  d=0 equals rectilinear; d=1 is classic conformal-horizon Panini.
+ * - stereographic: Conformal spherical stereographic projection,
+ *                  u = x * 2*tan(h/2), v = y * 2*tan(h/2) / aspect.
  */
-export function getLocalViewRay(ndcX, ndcY, aspect, hfovDeg, viewMode = 'rectilinear') {
-  const halfHfov = Math.max(0.001, Math.min(179.8, hfovDeg)) * DEG2RAD / 2;
-  const tanH = Math.tan(halfHfov);
-  const safeAspect = Math.max(aspect, 1e-6);
-  const tanV = tanH / safeAspect;
+export function inverseOutputProjection(
+  ndcX, ndcY, aspect, hfovDeg, viewMode = 'rectilinear',
+  { paniniD = 1, paniniSqueeze = 0 } = {},
+) {
+  const safeAspect = Math.max(Number(aspect) || 1, 1e-6);
+  const halfHfov = clamp(Number(hfovDeg) || 90, 0.1, 179.8) * DEG2RAD / 2;
+
   if (viewMode === 'cylindrical') {
     const angle = ndcX * halfHfov;
-    // Use the same half-FOV angular scale vertically instead of tan(hFov/2).
-    // That keeps a near-axis object's width and height equal (no tan(h)/h
-    // horizontal stretch) while the horizontal angle stays linear.
-    return normalizeDirection([
-      Math.sin(angle), ndcY * halfHfov / safeAspect, -Math.cos(angle),
-    ]);
+    return {
+      valid: true,
+      ray: normalizeDirection([
+        Math.sin(angle), ndcY * halfHfov / safeAspect, -Math.cos(angle),
+      ]),
+    };
   }
-  return normalizeDirection([ndcX * tanH, ndcY * tanV, -1]);
+
+  if (viewMode === 'panini') {
+    const d = clamp(Number.isFinite(Number(paniniD)) ? Number(paniniD) : 1, 0, 2);
+    const squeeze = clamp(Number.isFinite(Number(paniniSqueeze)) ? Number(paniniSqueeze) : 0, 0, 1);
+    const h = safePaniniHalfFov(halfHfov, d);
+    const uEdge = (d + 1) * Math.sin(h) / (d + Math.cos(h));
+    const u = ndcX * uEdge;
+    const v = ndcY * uEdge / safeAspect;
+    const k = u / (d + 1);
+    const k2 = k * k;
+    const disc = 1 + k2 * (1 - d * d);
+    if (!(disc >= 0)) return { valid: false, ray: null };
+    const sqrtDisc = Math.sqrt(disc);
+    const cosLon = (-k2 * d + sqrtDisc) / (k2 + 1);
+    const sinLon = k * (d + cosLon);
+    const denom = Math.max(d + cosLon, 1e-6);
+    const S = (d + 1) / denom;
+    const vScale = S * (1 - squeeze) + squeeze;
+    const tanLat = v / Math.max(vScale, 1e-6);
+    return {
+      valid: true,
+      ray: normalizeDirection([sinLon, tanLat, -cosLon]),
+    };
+  }
+
+  if (viewMode === 'stereographic') {
+    const h = clamp(halfHfov, 0.001, Math.PI * 0.495);
+    const tanQuarter = Math.tan(h / 2);
+    const p = ndcX * tanQuarter;
+    const q = ndcY * tanQuarter / safeAspect;
+    const s2 = p * p + q * q;
+    const inv = 1 / (1 + s2);
+    return {
+      valid: true,
+      ray: normalizeDirection([2 * p * inv, 2 * q * inv, -(1 - s2) * inv]),
+    };
+  }
+
+  const tanH = Math.tan(halfHfov);
+  const tanV = tanH / safeAspect;
+  return {
+    valid: true,
+    ray: normalizeDirection([ndcX * tanH, ndcY * tanV, -1]),
+  };
+}
+
+export function getLocalViewRay(ndcX, ndcY, aspect, hfovDeg, viewMode = 'rectilinear', extra = {}) {
+  const result = inverseOutputProjection(ndcX, ndcY, aspect, hfovDeg, viewMode, extra);
+  return result.valid ? result.ray : null;
 }
 
 export function getCameraRay(ndcX, ndcY, options) {
@@ -73,8 +141,11 @@ export function getCameraRay(ndcX, ndcY, options) {
     pitch = 0,
     roll = 0,
     viewMode = 'rectilinear',
+    paniniD = 1,
+    paniniSqueeze = 0,
   } = options;
-  const local = getLocalViewRay(ndcX, ndcY, aspect, hfov, viewMode);
+  const local = getLocalViewRay(ndcX, ndcY, aspect, hfov, viewMode, { paniniD, paniniSqueeze });
+  if (!local) return null;
   return normalizeDirection(rotateViewDirection(local, {
     yaw: yaw * DEG2RAD,
     pitch: pitch * DEG2RAD,
@@ -82,11 +153,26 @@ export function getCameraRay(ndcX, ndcY, options) {
   }));
 }
 
-export function verticalFovDegrees(hfovDeg, aspect, viewMode = 'rectilinear') {
-  const safeAspect = Math.max(aspect, 1e-6);
-  const halfH = hfovDeg * DEG2RAD / 2;
-  const half = Math.atan((viewMode === 'cylindrical' ? halfH : Math.tan(halfH)) / safeAspect);
-  return 2 * half * RAD2DEG;
+export function verticalFovDegrees(
+  hfovDeg, aspect, viewMode = 'rectilinear',
+  { paniniD = 1 } = {},
+) {
+  const safeAspect = Math.max(Number(aspect) || 1, 1e-6);
+  const halfH = clamp(Number(hfovDeg) || 90, 0.1, 179.8) * DEG2RAD / 2;
+  if (viewMode === 'cylindrical') {
+    return 2 * Math.atan(halfH / safeAspect) * RAD2DEG;
+  }
+  if (viewMode === 'panini') {
+    const d = clamp(Number.isFinite(Number(paniniD)) ? Number(paniniD) : 1, 0, 2);
+    const h = safePaniniHalfFov(halfH, d);
+    const uEdge = (d + 1) * Math.sin(h) / (d + Math.cos(h));
+    return 2 * Math.atan(uEdge / safeAspect) * RAD2DEG;
+  }
+  if (viewMode === 'stereographic') {
+    const h = clamp(halfH, 0.001, Math.PI * 0.495);
+    return 4 * Math.atan(Math.tan(h / 2) / safeAspect) * RAD2DEG;
+  }
+  return 2 * Math.atan(Math.tan(halfH) / safeAspect) * RAD2DEG;
 }
 
 export function directionToLonLat(direction) {
@@ -105,10 +191,11 @@ export function directionToLonLat(direction) {
 export function applyVr180Limit(view, aspect) {
   const next = { ...view };
   if (!view.vr180Limit || view.projection !== 'vr180') return next;
-  const hfov = clamp(Number(view.hfov) || 90, 1, 179);
+  const maxHfov = maxHfovForViewMode(view.viewMode);
+  const hfov = clamp(Number(view.hfov) || 90, 1, Math.min(179, maxHfov));
   const safeAspect = Math.max(Number(aspect) || 1, 1e-6);
   const halfH = hfov * DEG2RAD / 2;
-  const halfV = Math.atan((view.viewMode === 'cylindrical' ? halfH : Math.tan(halfH)) / safeAspect);
+  const halfV = verticalFovDegrees(hfov, safeAspect, view.viewMode, { paniniD: view.paniniD }) * DEG2RAD / 2;
   const maxYaw = Math.max(0, Math.PI / 2 - halfH) * RAD2DEG;
   const maxPitch = Math.max(0, Math.PI / 2 - halfV) * RAD2DEG;
   next.yaw = clamp(normalizeYaw(Number(view.yaw) || 0), -maxYaw, maxYaw);
@@ -117,7 +204,8 @@ export function applyVr180Limit(view, aspect) {
 }
 
 export function normalizeView(view, aspect) {
-  const hfov = clamp(Number(view.hfov) || 90, 40, 130);
+  const maxHfov = maxHfovForViewMode(view.viewMode);
+  const hfov = clamp(Number(view.hfov) || 90, 40, maxHfov);
   const normalized = {
     ...view,
     hfov,

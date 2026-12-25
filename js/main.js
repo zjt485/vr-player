@@ -17,6 +17,7 @@ import {
 } from './config.js';
 import {
   clamp,
+  maxHfovForViewMode,
   normalizeView,
   normalizeYaw,
   verticalFovDegrees,
@@ -55,6 +56,7 @@ const ELEMENT_IDS = [
   'drawerScrim', 'settingsDrawer', 'closeSettingsBtn', 'settingsScroll',
   'detectionBox', 'detectionConfidence', 'detectionSummary', 'detectionReasons',
   'applySuggestionBtn', 'projectionSelect', 'layoutSelect', 'viewModeSelect',
+  'paniniGroup', 'paniniDRange', 'paniniDValue', 'paniniSqueezeRange', 'paniniSqueezeValue',
   'hfovRange', 'hfovValue', 'yawRange', 'yawValue', 'pitchRange', 'pitchValue',
   'rollRange', 'rollValue', 'lensGroup', 'lensFovRange', 'lensFovValue',
   'lensCenterXRange', 'lensCenterXValue', 'lensCenterYRange', 'lensCenterYValue',
@@ -419,6 +421,8 @@ class VrFlowApp {
     d.yawRange.addEventListener('input', () => this.setView({ yaw: Number(d.yawRange.value) }, { immediate: true }));
     d.pitchRange.addEventListener('input', () => this.setView({ pitch: Number(d.pitchRange.value) }, { immediate: true }));
     d.rollRange.addEventListener('input', () => this.setView({ roll: Number(d.rollRange.value) }, { immediate: true }));
+    this.bindNumericRange('paniniDRange', 'paniniD');
+    this.bindNumericRange('paniniSqueezeRange', 'paniniSqueeze');
     this.bindNumericRange('lensFovRange', 'lensFov');
     this.bindNumericRange('lensCenterXRange', 'lensCenterX');
     this.bindNumericRange('lensCenterYRange', 'lensCenterY');
@@ -625,6 +629,8 @@ class VrFlowApp {
     target.layout = LAYOUT_CODES[s.layout] ?? 1;
     target.eye = EYE_CODES[s.eye] ?? 0;
     target.viewMode = VIEW_MODE_CODES[s.viewMode] ?? 0;
+    target.paniniD = s.paniniD ?? 1;
+    target.paniniSqueeze = s.paniniSqueeze ?? 0;
     target.lensCenterX = s.lensCenterX;
     target.lensCenterY = s.lensCenterY;
     target.lensRadius = s.lensRadius;
@@ -795,6 +801,7 @@ class VrFlowApp {
 
   syncViewControls() {
     const d = this.dom;
+    d.hfovRange.max = String(maxHfovForViewMode(this.state.viewMode));
     d.hfovRange.value = String(this.state.hfov);
     d.hfovValue.textContent = `${Math.round(this.state.hfov)}°`;
     d.yawRange.value = String(this.state.yaw);
@@ -818,6 +825,11 @@ class VrFlowApp {
     d.viewLockedToggle.checked = s.viewLocked;
     d.vr180LimitToggle.checked = s.vr180Limit;
     d.lensGroup.hidden = s.projection !== 'fisheye';
+    if (d.paniniGroup) d.paniniGroup.hidden = s.viewMode !== 'panini';
+    if (d.paniniDRange) d.paniniDRange.value = String(s.paniniD ?? 1);
+    if (d.paniniDValue) d.paniniDValue.textContent = (s.paniniD ?? 1).toFixed(2);
+    if (d.paniniSqueezeRange) d.paniniSqueezeRange.value = String(s.paniniSqueeze ?? 0);
+    if (d.paniniSqueezeValue) d.paniniSqueezeValue.textContent = (s.paniniSqueeze ?? 0).toFixed(2);
     d.speedSelect.value = String(s.playbackRate);
     d.debugToggle.checked = this.debugVisible();
 
@@ -966,7 +978,7 @@ class VrFlowApp {
       ['GPU 渲染器', r ? r.rendererName : '不可用'],
       ['投影', `${projectionLabel(s.projection)} · ${layoutLabel(s.layout)} · ${s.eye === 'left' ? '左眼' : '右眼'}`],
       ['观看投影', VIEW_MODE_LABELS[s.viewMode] || s.viewMode],
-      ['FOV / 姿态', `H ${s.hfov.toFixed(0)}° / V ${verticalFovDegrees(s.hfov, this.currentAspect(), s.viewMode).toFixed(1)}° · yaw ${this.smooth.yaw.toFixed(1)}° pitch ${this.smooth.pitch.toFixed(1)}° roll ${this.smooth.roll.toFixed(1)}°`],
+      ['FOV / 姿态', `H ${s.hfov.toFixed(0)}° / V ${verticalFovDegrees(s.hfov, this.currentAspect(), s.viewMode, { paniniD: s.paniniD }).toFixed(1)}° · yaw ${this.smooth.yaw.toFixed(1)}° pitch ${this.smooth.pitch.toFixed(1)}° roll ${this.smooth.roll.toFixed(1)}°`],
       ['画质', `${qualityText} · 输出 ${out ? `${out.width}×${out.height}` : '不可用'}`],
       ['上传（CPU 提交）', m ? `texImage2D ${m.texImage2DCalls} 次 / texSubImage2D ${m.texSubImage2DCalls} 次 · ${m.frameUploads} 帧 · ${(m.uploadBytes / 1000000).toFixed(1)} MB · EMA ${m.uploadMsEma.toFixed(2)} ms` : '不可用'],
       ['着色器（CPU 提交）', m ? `EMA ${m.renderMsEma.toFixed(2)} ms · ${m.framesRendered} 次绘制` : '不可用'],

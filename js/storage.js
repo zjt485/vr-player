@@ -11,7 +11,7 @@ import {
   QUALITY_LABELS,
   VIEW_MODE_LABELS,
 } from './config.js';
-import { clamp, normalizeYaw } from './camera.js';
+import { clamp, maxHfovForViewMode, normalizeYaw } from './camera.js';
 
 const RECORD_STORE = 'records';
 const FINGERPRINT_CHUNK = 16 * 1024;
@@ -107,7 +107,9 @@ export function sanitizeConfig(candidate) {
     const n = Number(value);
     return Number.isFinite(n) ? clamp(n, min, max) : fallback;
   };
-  config.hfov = numeric(source.hfov, config.hfov, 40, 130);
+  config.paniniD = numeric(source.paniniD, config.paniniD, 0, 2);
+  config.paniniSqueeze = numeric(source.paniniSqueeze, config.paniniSqueeze, 0, 1);
+  config.hfov = numeric(source.hfov, config.hfov, 40, maxHfovForViewMode(config.viewMode));
   config.yaw = normalizeYaw(numeric(source.yaw, config.yaw, -100000, 100000));
   config.pitch = numeric(source.pitch, config.pitch, -90, 90);
   config.roll = normalizeYaw(numeric(source.roll, config.roll, -100000, 100000));

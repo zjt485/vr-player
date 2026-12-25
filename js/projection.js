@@ -157,6 +157,8 @@ export function computeSourceUv(ndcX, ndcY, state) {
   }
 
   const config = { ...state, aspect };
+  // Pipeline: screen NDC -> output projection inverse -> camera pose rotation
+  //           -> input lens projection -> calibration -> source texture UV.
   const direction = getCameraRay(ndcX, ndcY, {
     aspect,
     hfov: state.hfov,
@@ -164,7 +166,10 @@ export function computeSourceUv(ndcX, ndcY, state) {
     pitch: state.pitch || 0,
     roll: state.roll || 0,
     viewMode: state.viewMode || 'rectilinear',
+    paniniD: state.paniniD ?? 1,
+    paniniSqueeze: state.paniniSqueeze ?? 0,
   });
+  if (!direction) return { valid: false };
   const projected = projectDirectionToEye(direction, config, eyeAspect);
   if (!projected.valid) return { valid: false };
   const calibrated = applyImageCalibration(projected.u, projected.v, config, eyeAspect);

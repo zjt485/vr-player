@@ -13,7 +13,8 @@ uniform vec3 uAngles;       // yaw, pitch, roll (radians)
 uniform int uProjection;    // 0 flat, 1 VR180, 2 VR360, 3 fisheye
 uniform int uLayout;        // 0 mono, 1 SBS-LR, 2 SBS-RL, 3 TB, 4 BT
 uniform int uEye;           // 0 left, 1 right
-uniform int uViewMode;      // 0 rectilinear, 1 cylindrical, 2 raw
+uniform int uViewMode;      // 0 rectilinear, 1 cylindrical, 2 raw, 3 panini, 4 stereographic
+uniform vec2 uViewParams;   // x = paniniD [0..2], y = paniniSqueeze [0..1]
 uniform vec4 uLens;         // cx, cy, radius, half-FOV in radians
 uniform vec3 uCalibration;  // offset x, offset y, rotation in radians
 
@@ -54,17 +55,61 @@ vec3 rotateView(vec3 ray) {
   return p;
 }
 
-vec3 worldRay(vec2 ndc) {
-  float halfHfov = uHfov * 0.5;
+// Stage 1: Screen NDC -> Output Viewing Projection Inverse -> Camera-space unit ray.
+bool inverseOutputProjection(vec2 ndc, out vec3 localRay) {
+  float halfHfov = clamp(uHfov * 0.5, 0.001, PI * 0.499);
+  if (uViewMode == 1) {
+    // Low-distortion cylindrical view: linear angular scale on both axes.
+    float angle = ndc.x * halfHfov;
+    localRay = normalize(vec3(sin(angle), ndc.y * halfHfov / uAspect, -cos(angle)));
+    return true;
+  }
+  if (uViewMode == 3) {
+    // General Panini inverse projection (Sharpless / Postle).
+    float d = clamp(uViewParams.x, 0.0, 2.0);
+    float squeeze = clamp(uViewParams.y, 0.0, 1.0);
+    float maxHalf = d > 1.0 ? acos(-1.0 / d) - 0.01 : PI - 0.02;
+    float h = clamp(halfHfov, 0.001, min(PI - 0.02, maxHalf));
+    float uEdge = (d + 1.0) * sin(h) / (d + cos(h));
+    float u = ndc.x * uEdge;
+    float v = ndc.y * uEdge / uAspect;
+    float k = u / (d + 1.0);
+    float k2 = k * k;
+    float disc = 1.0 + k2 * (1.0 - d * d);
+    if (disc < 0.0) return false;
+    float sqrtDisc = sqrt(disc);
+    float cosLon = (-k2 * d + sqrtDisc) / (k2 + 1.0);
+    float sinLon = k * (d + cosLon);
+    float denom = max(d + cosLon, 1e-6);
+    float S = (d + 1.0) / denom;
+    float vScale = S * (1.0 - squeeze) + squeeze;
+    float tanLat = v / max(vScale, 1e-6);
+    localRay = normalize(vec3(sinLon, tanLat, -cosLon));
+    return true;
+  }
+  if (uViewMode == 4) {
+    // Conformal spherical stereographic inverse projection.
+    float h = clamp(halfHfov, 0.001, PI * 0.495);
+    float tanQuarter = tan(h * 0.5);
+    float p = ndc.x * tanQuarter;
+    float q = ndc.y * tanQuarter / uAspect;
+    float s2 = p * p + q * q;
+    float inv = 1.0 / (1.0 + s2);
+    localRay = normalize(vec3(2.0 * p * inv, 2.0 * q * inv, -(1.0 - s2) * inv));
+    return true;
+  }
+  // Standard rectilinear perspective.
   float tanH = tan(halfHfov);
   float tanV = tanH / uAspect;
-  if (uViewMode == 1) {
-    // Low-distortion cylindrical view: both screen axes use the same linear
-    // half-FOV angular scale (no tan(hFov/2) distortion near the axis).
-    float angle = ndc.x * halfHfov;
-    return rotateView(normalize(vec3(sin(angle), ndc.y * halfHfov / uAspect, -cos(angle))));
-  }
-  return rotateView(normalize(vec3(ndc.x * tanH, ndc.y * tanV, -1.0)));
+  localRay = normalize(vec3(ndc.x * tanH, ndc.y * tanV, -1.0));
+  return true;
+}
+
+bool worldRay(vec2 ndc, out vec3 dir) {
+  vec3 localRay;
+  if (!inverseOutputProjection(ndc, localRay)) return false;
+  dir = rotateView(localRay);
+  return true;
 }
 
 float eyeAspectRatio(vec4 rect) {
@@ -178,8 +223,9 @@ void main() {
     eyeUv = vec2(0.5 + vNdc.x / (2.0 * fitX), 0.5 - vNdc.y / (2.0 * fitY));
     if (eyeUv.x < 0.0 || eyeUv.x > 1.0 || eyeUv.y < 0.0 || eyeUv.y > 1.0) valid = false;
   } else {
-    vec3 direction = worldRay(vNdc);
-    valid = projectToEye(direction, eyeAspect, eyeUv);
+    vec3 direction;
+    valid = worldRay(vNdc, direction);
+    if (valid) valid = projectToEye(direction, eyeAspect, eyeUv);
     if (valid) {
       eyeUv = applyCalibration(eyeUv, eyeAspect);
       if (uProjection == 2) {

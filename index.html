@@ -250,11 +250,23 @@
                 <span>观看投影</span>
                 <select id="viewModeSelect">
                   <option value="rectilinear" selected>直线透视（标准）</option>
+                  <option value="panini">通用 Panini（广角电影）</option>
+                  <option value="stereographic">立体投影（人物自然）</option>
                   <option value="cylindrical">低畸变（柱面）</option>
                   <option value="raw">原始对照</option>
                 </select>
               </label>
-              <p class="field-help">“原始对照”按当前布局直接对照源画面，保留像素宽高比，不应用相机视角。</p>
+              <div id="paniniGroup" class="lens-group" hidden>
+                <label class="range-field" for="paniniDRange">
+                  <span class="range-label"><span>Panini 压缩参数 d</span><output id="paniniDValue">1.00</output></span>
+                  <input id="paniniDRange" type="range" min="0" max="2" step="0.05" value="1" aria-label="Panini 压缩参数 d">
+                </label>
+                <label class="range-field" for="paniniSqueezeRange">
+                  <span class="range-label"><span>Panini 垂直修正</span><output id="paniniSqueezeValue">0.00</output></span>
+                  <input id="paniniSqueezeRange" type="range" min="0" max="1" step="0.05" value="0" aria-label="Panini 垂直修正">
+                </label>
+              </div>
+              <p class="field-help">Panini 适合广角电影（保持竖直线且减轻边缘拉伸）；立体投影保持局部人物比例自然；“原始对照”直接显示单眼源画面。</p>
             </section>
 
             <section class="setting-section" aria-labelledby="viewSectionTitle">
