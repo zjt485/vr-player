@@ -1,6 +1,6 @@
 {
   "name": "vrflow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "VRFlow：无构建、无上传的本地 VR 视频 WebGL2 播放器",
   "type": "module",

@@ -29,7 +29,7 @@
   - `tanH = tan(hFov / 2)`，`tanV = tanH / aspect`
   - `dir = normalize(vec3(ndc.x * tanH, ndc.y * tanV, -1))`
   - `vFov = 2 * atan(tanH / aspect)`，`aspect = Canvas 实际像素宽 / 高`，不是源视频宽高比。
-- 低畸变“柱面”模式使用 `vec3(sin(ndc.x * hFov/2), ndc.y * tanV, -cos(ndc.x * hFov/2))` 再归一化；它保持中心行水平角线性，减少标准直线透视的边缘拉伸，与标准模式实际不同。
+- 低畸变“柱面”模式使用 `vec3(sin(ndc.x * hFov/2), ndc.y * (hFov/2) / aspect, -cos(ndc.x * hFov/2))` 再归一化；水平角和垂直角使用同一个线性半视角尺度，因此中心附近同角尺寸物体等宽等高（不再出现 `tan(h)/h` 的横向拉宽）。CPU `getLocalViewRay` 与 GLSL `worldRay` 使用同一公式。
 - 旋转矩阵（列向量，先 roll、再 pitch、再 yaw）是 **`R = Ry(-yaw) * Rx(pitch) * Rz(roll)`**。`+yaw` 看向右（+X），`+pitch` 看向上（+Y）。正 roll 下，局部 up 向 -X 方向倾斜，按 Rz 数学方向定义；UI 只写“画面旋转”。相机射线 = `R * localRay`。`fragment.glsl: rotateView` 与 `js/camera.js: rotateViewDirection` 用同一展开式，单元测试逐一验算。
 - 相机姿态在状态里是目标值；手势/按键/滚轮更新目标，`js/main.js` 用约 45 ms 指数插值更新 `smooth`（约 `1 - exp(-dt/0.045)`），每帧只在需要时请求 rAF 重绘；暂停时也会平滑至目标并重绘。双击/复位按钮用立即值。
 
@@ -37,7 +37,7 @@
 
 - `VR180`：`lon = atan2(d.x, -d.z)`，`lat = atan2(d.y, hypot(d.x,d.z))`；有效判断 `|lon| <= π/2` 且 `|lat| <= π/2`（留浮点容差）。眼内 `u = 0.5 + lon/π`，`v = 0.5 - lat/π`。超出有效半球直接输出背景色，绝不回绕或采另一眼。
 - `VR360`：`u = 0.5 + lon/(2π)` 后包绕到 `[0,1)`，`v = 0.5 - lat/π`；在眼矩形内处理 U 接缝，不跨眼。选中单眼的宽度为整数 texel 时（常见偶数宽 SBS/整宽 Mono），`sampleEyeTexture` 把接缝两侧的首/末列作为相邻 texel 做水平双线性混合（每 tap 落在 texel 中心，V 仍保持该眼内半 texel 的 clamp），不会在首尾列之间硬切；只有非整数单眼切分宽度等退化情况回退 clamp 采样。高对比接缝样本 `vr360-seam.mp4` 的像素回归为此提供证据。
-- `Flat`：将世界射线与 `z = -1` 的虚拟平面求交，平面在给定显示宽高比内按该眼图像像素宽高比 contain 缩放；不符合源开口方向的屏幕区域（上下或左右留黑）输出背景，因此不拉伸画面。
+- `Flat`：将世界射线与 `z = -1` 的虚拟平面求交，平面固定以 90° 水平视角为参照（`refTanH = 1`、`refTanV = 1/aspect`），再在给定显示宽高比内按该眼图像像素宽高比 contain 缩放；相机 FOV 只缩放射线，所以缩窄 FOV 会真正放大画面。不符合源开口方向的屏幕区域（上下或左右留黑）输出背景，因此不拉伸画面。CPU `projection.js` 与 GLSL `projectToEye` 同步。
 - `Fisheye`（等距鱼眼）：`θ = acos(clamp(-d.z,-1,1))`；有效半径 `radial = clamp(θ / (lensFov/2), 0, 1)`；`θ > lensFov/2` 无效；`θ < 1e-5` 时直接使用镜头圆心（中心奇点）。方向映射用 `d.xy / sinθ` 与单眼像素宽高比修正：
   - `eyeU = cx + 0.5 * lensRadius * radial * (d.x/sinθ) / eyeAspect`
   - `eyeV = cy - 0.5 * lensRadius * radial * (d.y/sinθ)`
@@ -52,9 +52,9 @@
 
 ### 视场与 VR180 边界
 
-- 默认 `hfov=90°`（40–130），yaw/pitch/roll 默认 0；竖直 FOV 由显示宽高比推导。16:9 时约 58.72°。
+- 默认 `hfov=90°`（40–130），yaw/pitch/roll 默认 0；直线透视竖直 FOV 由 `2 * atan(tan(hFov/2) / aspect)` 推导（16:9 时约 58.72°），柱面模式为 `2 * atan((hFov/2) / aspect)`；垂直 FOV 显示与 VR180 边界限制按当前 `viewMode` 选择公式。
 - `vr180Limit` 开启且投影为 `vr180` 时，`applyVr180Limit` 将 yaw/pitch 钳制到让中心主视锥留在半球内的范围：
-  - `maxYaw = max(0, π/2 - hFov/2)`，`maxPitch = max(0, π/2 - atan(tan(hFov/2)/aspect))`；roll 不参与钳制。
+  - `maxYaw = max(0, π/2 - hFov/2)`；直线透视 `maxPitch = max(0, π/2 - atan(tan(hFov/2)/aspect))`，柱面模式 `maxPitch = max(0, π/2 - atan((hFov/2)/aspect))`；roll 不参与钳制。
   - 四角可能仍超出由半球决定的可见域，此时片段着色器输出背景；这是明确边界而非缺失采样。UI 文案说明“限制中心视线，避开半球外黑边”。
 - 视角锁定（`viewLocked`）在 `GestureController.canEditView` 与键盘处理中禁用视角操作；设置滑块/复位按钮仍可有意改变视角，属于显式操作。防误触锁（`touchLocked`）还会禁用画面指针事件、键盘和所有 chrome，只保留顶部“解锁”。
 
@@ -63,12 +63,12 @@
 ### 纹理和 GL 资源
 
 - 初始化：`canvas.getContext('webgl2', {alpha:false, antialias:false, depth:false, stencil:false, preserveDrawingBuffer:false, powerPreference:'high-performance'})`。创建并缓存一个 GLSL ES 3.00 程序、一个 VAO、一个 3 顶点 VBO（`[-1,-1],[3,-1],[-1,3]` 的全屏三角形）；shader 源从同部署路径 `js/shaders/*.glsl` fetch，只缓存静态资源由 SW 负责。
-- 每次源首次上传/尺寸变化：创建（或复用／在切换源时先删除）一张 `RGBA8` 纹理，`LINEAR`/`LINEAR`、`CLAMP_TO_EDGE`，用 `texImage2D(..., null)` **只分配一次**；每一新帧只调用 9 参数 `texSubImage2D(..., video)`，不做 mipmap。`UNPACK_FLIP_Y_WEBGL=false`。`gl.getError()` 只在分配/首次上传检查，不在每帧渲染循环同步读回。
+- 每次源首次上传/尺寸变化：创建（或复用／在切换源时先删除）一张 `RGBA8` 纹理，`LINEAR`/`LINEAR`、`CLAMP_TO_EDGE`，用 `texImage2D(..., null)` **只分配一次**；每一新帧只调用 9 参数 `texSubImage2D(..., video)`，不做 mipmap。`UNPACK_FLIP_Y_WEBGL=false`。`gl.getError()` 只在分配与首次上传成功前的校验读取，不在每帧正常渲染循环同步读回；`firstUploadChecked` 只在首次上传校验确实为 `NO_ERROR` 后才置真，失败后的下一帧仍会校验。
 - 输入没有视频轨（`videoWidth/videoHeight` 为 0，例如纯音频 MP4）时在尝试纹理分配前给出“没有可显示的视频画面”，不会误报 `0×0` 超过纹理上限；上下文暂失期间 `sourceFits` 返回 false 仅作为“尚不可用”，`main.js` 不拿它当 `MAX_TEXTURE_SIZE` 超限，换片时遇到上下文丢失会显示等待态并在恢复后继续。
 - 切换源（`openSelectedFile`）先 `scheduler.stop()` 取消旧 rVFC/rAF，旧 `MediaPlayer.open` 回收掉旧 `URL.revokeObjectURL`，`renderer.releaseSource()` 删除旧纹理；页面返回首页/关闭媒体也释放 URL、纹理和调度器。程序/VBO/VAO 跨源复用。只在测试钩子中按需 `gl.readPixels`；正常路径不 `getImageData`、不 CPU 逐像素、不同步读回。
 - 逐帧热路径：`FrameScheduler` 回调只保留常量 info 对象；`Renderer.uploadVideo` 复用同一个结果对象，避免每帧分配临时结果对象/数组。
 - 上下文丢失：`webglcontextlost` 阻止默认行为，停调度/停统计并显示“图形上下文恢复中…”，`Renderer` 清空失效 GL 引用；`webglcontextrestored` 重建程序/VAO/VBO、重新设源尺寸、重新上传当前帧、恢复调度。`WEBGL_lose_context` 的自动化用例验证了恢复后 `liveTextures=1` 且像素一致。
-- 出错路径：WebGL2 不可用/着色器/程序失败显示不可恢复错误卡；源宽或高超过 `MAX_TEXTURE_SIZE` 在**第一次上传前**就停下并解释源纹理限制、明确 Canvas 降分辨率无效；<video> 错误映射 `MediaError` 1–4 为中文可操作提示；`play()` `NotAllowedError` 显示轻触播放，不当作致命错误。
+- 出错路径：WebGL2 不可用/着色器/程序失败显示不可恢复错误卡；源宽或高超过 `MAX_TEXTURE_SIZE` 在**第一次上传前**就停下并解释源纹理限制、明确 Canvas 降分辨率无效；<video> 错误映射 `MediaError` 1–4 为中文可操作提示；`play()` `NotAllowedError` 显示轻触播放，不当作致命错误。`texImage2D`/首次 `texSubImage2D` 返回 WebGL `OUT_OF_MEMORY` 时统一走 `handleUploadFailure`（首次捕获与 rVFC/rAF 连续帧同一路径）：暂停媒体、停止调度、释放纹理、显示“显存不足”错误卡与“重试渲染”按钮（重试会重新打开当前文件），不会在视频继续播放时无限重试分配；普通首次上传失败也停播并给出重试入口，而 `no-frame` 仍是可恢复的首帧未就绪等待。
 
 ### 帧调度与状态
 
@@ -76,6 +76,7 @@
 - 无 rVFC：播放中 rAF 循环，只有 `video.currentTime` 与上次不同才调用上传；暂停时停止循环，seeked/暂停用显式 capture。
 - 相机/设置变化不修改视频纹理：只 `scheduler.requestRender()` 进行 rAF 重绘；暂停 seek/暂停后立即捕获当前帧并重绘。`media` 的 `seeking` 清空源帧 EMA，`seeked` 清 `abSeeking`、更新 UI，并在暂停时立即 capture。
 - 播放事件驱动 UI；`timeupdate` 约每秒 4 次更新进度和节流保存；暂停/隐藏/pagehide/切换保存位置。`ended` 按 AB 循环 > 单曲循环（原生 loop + 回退处理）> 显示重播提示；`togglePlayback` 在 AB 的 A–B 边界触发 seek 后仍会真正 `play()`（回归测试覆盖）。
+- 手势与首帧等待解耦：`needsPlayGesture` 独立于 `loading`；`playrejected` 后即使只有元数据、`loading` 仍为真，`#playPrompt` 也保持可见，中央入口与 `togglePlayback` 都允许在加载期直接再调用一次 `play()`；成功后继续等待 first frame/`loadeddata`，不在“等待用户手势”和“等待首帧”之间互相阻塞。图标切换对 SVG 使用 `toggleAttribute('hidden', …)`（SVG 没有 HTML 反射的 `hidden` 属性）；进度条仅在 pointerdown 后暂停跟随，pointerup/pointercancel/change 恢复，焦点本身不冻结滑块。
 - 隐藏页（`visibilitychange`）保存进度并停 rVFC/rAF/统计/auto-hide；重新可见时重启、强制 capture 当前帧；模拟 hidden 用例确认隐藏期间不继续出帧。切回后若 rVFC 不可用仍走 rAF 路径。
 - `js/player.js` 的等待 helper 在 generation 变化（新的 sourcechange/close）时以 `AbortError` 结束旧等待，配合 `main.js` 的 generation 检查避免快速换片后的旧回调改状态；换片十次用例检查 blob 创建/释放和存活纹理。
 
@@ -83,7 +84,7 @@
 
 - `js/storage.js` 的本地 ID：`encodeURIComponent(file.name)|size|lastModified|指纹`。指纹只对文件首/中/尾最多三片各 16 KiB（共 ≤48 KiB）做 SHA-256 截断 32 hex；非安全上下文 `crypto.subtle` 不可用时降级为同采样上的 FNV-1a。它不是全长内容哈希，不读取整片；同名称/大小/最后修改但采样内容不同会得到不同 key（冲突处理），同内容同元数据稳定；修改 mtime 会生成新 key（按设计使用最后修改时间）。极端情况下只在未采样的中间区间不同且其他元数据完全相同的文件仍可能撞同一记录，这是采样指纹的已知边界。
 - IndexedDB `vrflow` v1，object store `records`（keyPath `id`，索引 `updatedAt`、`baseId`）。记录只含 `id/baseId/fingerprint/name/size/lastModified/position/duration/config/manual/updatedAt/version`；`config` 通过 `sanitizeConfig` 做白名单、范围钳制、角度归一化和无效 AB 禁用；绝不包含 Blob、URL、文件字节或视频数据。
-- 选择文件后先用 `MediaPlayer.open` 建 blob URL 并 `play()`（在同一次用户手势任务进入），然后并行取采样身份、等 metadata、读记录/检测；有记录优先恢复 config 和位置（位置限制在片尾前 0.5s），无记录用自动建议的 projection/layout/eye。新文件不会沿用上一个文件的记录；手动覆盖后再保存会标记 `manual=true`，下次恢复优先于自动建议。`makeRecord` 在片尾附近把位置归零以便重新开始。
+- 选择文件后先用 `MediaPlayer.open` 建 blob URL，**先静音再 `play()`**（在同一次用户手势任务进入），然后并行取采样身份、等 metadata、读记录/检测；有记录优先恢复 config 和位置（位置限制在片尾前 0.5s），无记录用自动建议的 projection/layout/eye。只有核对完文件身份、应用记录里的静音/倍速/循环设置并 seek 到保存位置后才 `setMuted(state.muted)` 允许出声；快速换片/返回首页由 generation 与 `playerActive` 检查丢弃旧恢复任务。新文件不会沿用上一个文件的记录；手动覆盖后再保存会标记 `manual=true`，下次恢复优先于自动建议。`makeRecord` 在片尾附近把位置归零以便重新开始。
 - 首页只显示最近的记录（“上次播放”），刷新后不假设文件权限，由“重新选择文件并继续”让用户重选同一文件。`clearAll` 只删 records store；清除时置 `autosaveSuppressed`，避免当前播放马上又写回。存储不可用/打开失败时 `LocalStore` 返回 null/false 并暴露失败；`main.js` 提示本地记录不可用但不阻断播放/投影，测试用 `indexedDB=undefined` 验证。
 
 ## Canvas 预算、性能证据与自适应
@@ -98,7 +99,7 @@
 | 高清 `hd` | 2 | 1440 | 2560×1440 |
 | 极致 `ultra` | 3 | 2160 | 3840×2160 |
 
-- `auto` 从 2（hd）开始，`AutoQualityGovernor`：连续 2 个窗口 `fps/expectedFps < 0.78` 或 CPU 提交 EMA `>14 ms` 才降一档；连续 5 个窗口 `fps/expectedFps >= 0.94`、CPU `<9 ms` 且本窗口无解码丢帧才升一档；每次变动后 4 个窗口冷却，中性窗口清空好坏 streak。`expectedFps = expectedRenderFps(容器fps 优先，否则 rVFC mediaTime EMA, video.playbackRate, 60)`：按实际倍速换算并在 60Hz 基线封顶，避免 0.5×/0.75× 慢放或 60Hz 屏上的 2× 被当成性能不足。播放恢复和切换倍速时重置统计窗口，避免暂停时长/旧倍速污染升/降档。启动/切回可见时重置样本。窗口为 1 秒，统计用 `setInterval` 只更新 debug，不参与逐帧路径。
+- `stats.fps` 是 `framesRendered` 的绘制率（含相机/UI 重绘）；`stats.videoFps == stats.uploadsPerSecond` 是新解码帧上传率，`stats.redrawFps` 是两者之差（纯视角重绘）。`auto` 从 2（hd）开始，`AutoQualityGovernor` 只把**视频新帧率** `videoFps/expectedFps` 当作流畅度：连续 2 个窗口 `< 0.78` 或输出着色器 CPU 提交 EMA `>14 ms` 才降一档；连续 5 个窗口 `>= 0.94`、输出提交 `<9 ms` 且本窗口无解码丢帧才升一档；每次变动后 4 个窗口冷却，中性窗口清空好坏 streak。解码丢帧 `>1` 或上传 EMA `>8 ms` 且输出提交未超阈值时该窗口视为中性，不因解码/源上传瓶颈盲目降低 Canvas 输出画质（上传耗时也不计入降档 CPU 阈值）。`expectedFps = expectedRenderFps(容器fps 优先，否则 rVFC mediaTime EMA, video.playbackRate, 60)`：按实际倍速换算并在 60Hz 基线封顶，避免 0.5×/0.75× 慢放或 60Hz 屏上的 2× 被当成性能不足。播放恢复和切换倍速时重置统计窗口，避免暂停时长/旧倍速污染升/降档。启动/切回可见时重置样本。窗口为 1 秒，统计用 `setInterval` 只更新 debug，不参与逐帧路径。
 - 瓶颈推断字段逐项显示：源纹理是否超上限（硬判断）、`getVideoPlaybackQuality().droppedVideoFrames` 增量（可测）、上传/着色器 CPU EMA 阈值（仅 CPU 提交）、低帧率伴随高输出像素时提示可能为填充/GPU（推断）。GPU 时长显示“不可用（本项目未接入 GPU 计时）”：本项目未采样 GPU 计时（部分浏览器有异步扩展，但未接入），也没有拿 `texSubImage2D` CPU 时间冒充 GPU 上传耗时。
 - 本次实测（Windows 11，Chrome 159 无头，软件 SwiftShader，1280×720 Canvas，`vr180-sbs.mp4` 1024×512 30fps H.264）：容器探测 `H.264 / AVC`、30 fps；`texImage2D` 1 次、`texSubImage2D` 每新帧一次；`uploadMsEma` 约 0.2–3.4 ms，着色器 CPU 提交 <0.2 ms（随 headless CPU 波动）；软件光栅下实际渲染帧率约 15 fps 且触发自动降档，不能代表 iPhone GPU，不能当作 8K 或真机性能结论。真机性能测量方案见 TESTING.md。
 
@@ -111,8 +112,8 @@
 ## PWA 与静态部署
 
 - `manifest.webmanifest`：`name/short_name`、`start_url: "./"`、`scope: "./"`、`display: "standalone"`、`orientation: "any"`、主题/背景色、192/512 any 图标和 512 maskable 图标都相对 `/vr-player/`。`index.html` 链接相对 manifest、apple-touch-icon；`apple-mobile-web-app-*`、`theme-color`、`viewport-fit=cover` 配齐；`.nojekyll` 存在。
-- `sw.js` 是 classic Service Worker（不是 module）。`CACHE_VERSION=1.0.0`，缓存名 `vrflow-static-1.0.0`，`ASSET_PATHS` 显式列全静态 app shell（HTML/CSS/全部 JS/GLSL/manifest/图标；不含测试文件、`.md`、`.nojekyll`、任何媒体）。install 使用带 `cache:'reload'` 的请求 `cache.addAll` 后 `skipWaiting`；activate 删除其他 `vrflow-static-*` 旧缓存后 `clients.claim`。
-- fetch 仅处理同源、`GET`、在本 scope 内、无 `Range` 的请求：navigate 返回缓存的 `index.html`（离线回退）；其余仅当 pathname 在 `ASSET_PATHS` 中才缓存优先回源。未列出的媒体等请求直接放行、不拦截不缓存。浏览器测试在 `/vr-player/` 子路径下验证了 SW scope/缓存、模拟从 1.0.0→1.0.1 的旧缓存清理、离线 reload、离线选择视频并真实出像素、全程仅同源静态请求与 `blob:` 本地媒体，不含外站请求或 POST。
+- `sw.js` 是 classic Service Worker（不是 module）。`CACHE_VERSION=1.0.1`（与 `js/config.js` 的 `APP_VERSION` 一致），缓存名 `vrflow-static-1.0.1`，`ASSET_PATHS` 显式列全静态 app shell（HTML/CSS/全部 JS/GLSL/manifest/图标；不含测试文件、`.md`、`.nojekyll`、任何媒体）。install 使用带 `cache:'reload'` 的请求 `cache.addAll` 后 `skipWaiting`；activate 删除其他 `vrflow-static-*` 旧缓存后 `clients.claim`。
+- fetch 仅处理同源、`GET`、在本 scope 内、无 `Range` 的请求：navigate 返回缓存的 `index.html`（离线回退）；其余仅当 pathname 在 `ASSET_PATHS` 中才缓存优先回源。未列出的媒体等请求直接放行、不拦截不缓存。浏览器测试在 `/vr-player/` 子路径下验证了 SW scope/缓存（从 sw.js 读取当前版本并模拟下一版本）的旧缓存清理、离线 reload、离线选择视频并真实出像素、全程仅同源静态请求与 `blob:` 本地媒体，不含外站请求或 POST。
 - GitHub Pages 的部署用户需手动确认可见性/启用；本仓库没有自动开启 Pages，也未更改仓库设置。
 
 ## 测试结构与证据

@@ -1,6 +1,6 @@
 # 进度
 
-最后更新：2026-12-25。基线：`main` 的 `7efecc1`（只有说明/提示词，无播放器代码）；本轮保留已有文件并按四阶段实现、测试、复核。
+最后更新：2026-12-25。基线：`main` 的 `7efecc1`（只有说明/提示词，无播放器代码）；本轮保留已有文件并按四阶段实现、测试、复核。随后 `git pull` 到审查提交 `cf82e4a`（`9f5f8cd` 的 `VRFlow-review.md` 与 `VRFlow-review.test.mjs`），按报告完成 A–H 修复并将应用/缓存版本更新到 1.0.1。
 
 ## 总览
 
@@ -88,15 +88,39 @@
   - 不能替代 Safari/Android/macOS 设备测试；MP4 内嵌项目元数据未解析；HLS/DASH/MSE、AI 追踪/运镜、导出、NAS、字幕不在本轮。
 - **下一步**：在有 HTTPS 的真机环境完成 TESTING.md 真机项，比较原生 `<video>` 与 WebGL 性能并记录设备/编码/分辨率/掉帧/发热；据结果再调 auto governor 阈值或 Safari 全屏/安全区细节。
 
+## 阶段 5 · 审查报告 A–H 修复（1.0.1）
+
+- **审查基线**：`git pull --ff-only` 到 `cf82e4a`，新增 [VRFlow-review.md](VRFlow-review.md) 与 [VRFlow-review.test.mjs](VRFlow-review.test.mjs)。修改前运行 `node --test VRFlow-review.test.mjs`：**0/9 通过、9 项均按预期在断言处失败**（A 记录静音前已出现 `unmutedTimes=[0,0.023]`；B 第二次 `play()` 未发生；C 6 次分配仍未暂停且 `pipelineActive=true`；D 中心宽高比 1.273；E 图标属性不切换；F 滑块停在 5 秒；G `[0.75,0.75]`；H `autoStep 2→3`；D2 柱面 116×90 / 80×42）。
+- **逐项修复**：
+  - **A 静音记录**：`openSelectedFile` 在 `media.open` 后先 `setMuted(true)` 再 `play()`；校验身份、恢复配置、发出保存位置 seek 之后才 `setMuted(state.muted)`。用 generation/`playerActive` 丢弃旧恢复任务；换片/返回首页不会沿用旧状态。
+  - **B 手势与首帧**：`#playPrompt` 可见性不再被 `loading` 隐藏；`needsPlayGesture` 时 `togglePlayback` 与空格也允许加载期重试；中央入口直接重试 `media.play()`，成功后继续等 first frame/`loadeddata`，不再互相等待。
+  - **C 显存失败**：Renderer 给 GL 错误附 `webglCode`/`outOfMemory`，`firstUploadChecked` 仅在首次上传校验 `NO_ERROR` 后置真；首次捕获与 rVFC/rAF 连续帧统一走 `handleUploadFailure`。`OUT_OF_MEMORY` 时暂停、停调度、释放纹理，显示“显存不足”错误卡与“重试渲染”按钮；普通上传错误同样停播，`no-frame` 仍是可恢复等待。新增 `errorRetryBtn`、`retryRendering()`，重试重新打开当前文件；新增浏览器回归（注入 OOM → 恢复 GL → 点重试 → 恢复出帧）。
+  - **D/D2 柱面比例**：CPU/GLSL 柱面射线改为 `vec3(sin(angle), ndc.y * (hfov/2) / aspect, -cos(angle))`；垂直 FOV 与 VR180 `maxPitch` 使用 `atan((hfov/2)/aspect)`（直线透视仍用 `tan`）。新增柱面垂直 FOV/边界单测；独立 4° 球冠 GLSL 测试宽高差 ≤2 px。
+  - **E SVG 图标**：新增 `setElementHidden`，对播放/暂停、静音/音量、进入/退出全屏 6 个 SVG 使用 `toggleAttribute('hidden')`，配合现有 `[hidden]{display:none!important}`。
+  - **F 进度条**：新增 `seekDragging`；仅 pointerdown 后的主动拖动暂停同步，pointerup/pointercancel/change 恢复并回写当前时间；焦点不再冻结滑块，键盘输入保留；换片/回首页重置。
+  - **G 平面缩放**：CPU/GLSL 的 Flat 虚拟平面固定按 90° 参考（`refTanH=1, refTanV=1/aspect`）contain 适配，FOV 只缩放射线，缩窄 FOV 真正放大；原始对照不变。
+  - **H 自动画质**：`stats` 区分 `fps`（总绘制）、`videoFps == uploadsPerSecond`（新视频帧）、`redrawFps`；governor 只吃 `videoFps`，`cpuMs` 仅用着色器提交 EMA，并单独传 `uploadMs`；解码丢帧 `>1` 或上传 EMA `>8ms` 且输出提交未超阈值时窗口中性，不盲目降输出画质。新增 governor 中性窗口单测；调试面板显示“视频新帧/视角重绘”。
+  - **版本与缓存**：`APP_VERSION`、`sw.js CACHE_VERSION`、`package.json/package-lock` 统一升到 **1.0.1**；PWA 测试改为从 `sw.js` 读取当前版本并与 `APP_VERSION` 校验，模拟下一 patch 升级（1.0.1→1.0.2）依旧断言旧缓存清理、离线重开与隐私请求。
+  - **既有测试适配（未降标准）**：修正柱面垂直尺度后，原“平面三模式像素不同”测试的 5 个孤立点恰好落在同色背景；保留原有 5 点参考校验并增加 8×8 采样网格，仍用原 `>100` 差值阈值与 `assertChecksClose`（未删除/放宽断言）。新增单测 2 项（柱面 FOV/边界、governor 解码/上传中性）与浏览器 OOM 重试 1 项。
+- **文档**：更新 [README.md](README.md)（静音加载、手势入口、柱面/平面公式、画质统计、显存错误、回归命令与版本行为）、[ARCHITECTURE.md](ARCHITECTURE.md)（射线公式、平面参考、垂直 FOV/边界、上传校验、OOM 路径、静音恢复顺序、统计/升降档、1.0.1 缓存）与本文件。
+- **最终验证**（Windows 11 + Chrome 159 headless SwiftShader + Node 24.15；未做真机/真实 8K OOM）：
+  - `node --test VRFlow-review.test.mjs`：**9 通过 / 0 失败**（基线 0/9）。
+  - `npm run test:unit`：**48 通过 / 0 失败**（原 46 + 新增 2 单测）。
+  - `npm test`：fixtures 跳过编码；单测 **48/48**；浏览器 **26/26**（原 25 + 新增 OOM 重试 1 项），全部通过。
+  - 额外手工验证：临时用注入 `OUT_OF_MEMORY` 的 GL 错误钩子点击“重试渲染”后恢复播放（已固化为上述浏览器用例）；本轮未重跑阶段 4 的 Edge 3 项子集。
+- **未验证/影响**：仍无 iPhone 15 Pro 及以上 Safari/主屏幕真机与 8K 解码/性能实测；显存失败为条件模拟（注入 GL 错误），不是实际耗尽显存；改动文件为 `js/main.js`、`js/renderer.js`、`js/camera.js`、`js/projection.js`、`js/shaders/fragment.glsl`、`js/performance.js`、`js/config.js`、`sw.js`、`index.html`、`README.md`、`ARCHITECTURE.md`、`PROGRESS.md`、`package.json`、`package-lock.json`、`tests/browser/core.test.mjs`、`tests/browser/pwa.test.mjs`、`tests/unit/camera.test.mjs`、`tests/unit/performance.test.mjs`。
+- **下一步**：按 TESTING.md 在真实 iPhone/HTTPS 环境验证静音续播、拒绝后重试、全屏/前后台/音频路由与 4K/8K 解码、上传、掉帧、发热；真机内存压力下验证 OOM 提示与重试。
+
 ## 验证结果摘要
 
 | 命令 | 实测结果 | 环境/备注 |
 | --- | --- | --- |
-| `npm run test:unit` | 46 通过，0 失败 | Node 24.15；纯 CPU/数学/记录/策略 |
-| `npm test` / `test:browser` | 25 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/` |
-| Edge 159 核心子集 | 3 通过，0 失败 | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
+| `node --test VRFlow-review.test.mjs` | 9 通过，0 失败 | 审查报告 A–H/D2 回归；修复前基线 0/9 |
+| `npm run test:unit` | 48 通过，0 失败 | Node 24.15；纯 CPU/数学/记录/策略（原 46 + 新增 2） |
+| `npm test` / `test:browser` | 26 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/`（原 25 + 新增 OOM 重试 1） |
+| Edge 159 核心子集 | 3 通过，0 失败（阶段 4 旧结果，本轮未重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
 | `npm run test:fixtures` | 已有合成视频时跳过编码；`--force` 可重生成 | FFmpeg libx264/aac；样本非用户媒体 |
-| 人工/独立复核 | 复核问题已按上文修复/记录；无伪造真机结论 | 尚未真机 |
+| 人工/独立复核 | 审查 A–H 已按上文修复并回归；OOM 重试经注入验证；无伪造真机结论 | 尚未真机 |
 
 ## 文件与交付说明
 

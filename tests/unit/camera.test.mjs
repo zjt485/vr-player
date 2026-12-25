@@ -62,6 +62,19 @@ test('16:9 with 90 degree horizontal FOV has 58.72 degree vertical FOV', () => {
   close(directionToLonLat(top).lat * RAD2DEG, vertical / 2, 1e-9);
 });
 
+test('cylindrical vertical FOV and VR180 pitch limit use the linear-angle height', () => {
+  const expected = 2 * Math.atan((45 * DEG2RAD) / (16 / 9)) * RAD2DEG;
+  close(verticalFovDegrees(90, 16 / 9, 'cylindrical'), expected, 1e-9);
+  const top = getCameraRay(0, 1, { aspect: 16 / 9, hfov: 90, viewMode: 'cylindrical' });
+  close(directionToLonLat(top).lat * RAD2DEG, expected / 2, 1e-9);
+  const limited = applyVr180Limit({
+    projection: 'vr180', vr180Limit: true, hfov: 130, viewMode: 'cylindrical',
+    yaw: 25, pitch: 90, roll: 0,
+  }, 16 / 9);
+  const maxPitch = 90 - Math.atan((65 * DEG2RAD) / (16 / 9)) * RAD2DEG;
+  close(limited.pitch, maxPitch, 1e-9);
+});
+
 test('cylindrical low-distortion view differs from rectilinear at off-center pixels', () => {
   const rect = getLocalViewRay(0.5, 0.3, 16 / 9, 90, 'rectilinear');
   const cyl = getLocalViewRay(0.5, 0.3, 16 / 9, 90, 'cylindrical');

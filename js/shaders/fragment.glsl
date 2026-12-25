@@ -55,12 +55,14 @@ vec3 rotateView(vec3 ray) {
 }
 
 vec3 worldRay(vec2 ndc) {
-  float tanH = tan(uHfov * 0.5);
+  float halfHfov = uHfov * 0.5;
+  float tanH = tan(halfHfov);
   float tanV = tanH / uAspect;
   if (uViewMode == 1) {
-    // Low-distortion cylindrical view: horizontal angle is linear in screen x.
-    float angle = ndc.x * uHfov * 0.5;
-    return rotateView(normalize(vec3(sin(angle), ndc.y * tanV, -cos(angle))));
+    // Low-distortion cylindrical view: both screen axes use the same linear
+    // half-FOV angular scale (no tan(hFov/2) distortion near the axis).
+    float angle = ndc.x * halfHfov;
+    return rotateView(normalize(vec3(sin(angle), ndc.y * halfHfov / uAspect, -cos(angle))));
   }
   return rotateView(normalize(vec3(ndc.x * tanH, ndc.y * tanV, -1.0)));
 }
@@ -82,11 +84,13 @@ vec2 applyCalibration(vec2 uv, float eyeAspect) {
 
 bool projectToEye(vec3 d, float eyeAspect, out vec2 uv) {
   if (uProjection == 0) {
-    // A fixed virtual plane at z = -1, fitted to the eye image aspect.
+    // A fixed virtual plane at z = -1 sized by a 90-degree reference FOV and
+    // fitted to the eye image aspect. Camera FOV zoom applies to the ray above,
+    // so changing FOV visibly zooms instead of scaling both sides equally.
     if (d.z >= -1e-5) return false;
-    float tanH = tan(uHfov * 0.5);
-    float tanV = tanH / uAspect;
-    float planeHalfH = min(tanV, tanH / eyeAspect);
+    float refTanH = 1.0;
+    float refTanV = refTanH / uAspect;
+    float planeHalfH = min(refTanV, refTanH / eyeAspect);
     float planeHalfW = planeHalfH * eyeAspect;
     float px = d.x / -d.z;
     float py = d.y / -d.z;

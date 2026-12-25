@@ -82,13 +82,15 @@ export function projectDirectionToEye(direction, config, eyeAspect) {
     };
   }
 
-  // Flat content: project onto a fixed virtual plane at z = -1. The plane
-  // aspect is adjusted to the eye image aspect so neutral view is not stretched.
+  // Flat content: project onto a fixed virtual plane at z = -1 sized by a
+  // 90-degree horizontal reference FOV and contain-fitted to the eye image
+  // aspect. The camera FOV (above) changes how much of that fixed plane is
+  // visible, so narrowing the FOV really zooms in instead of cancelling out.
   if (dz >= -1e-5) return { valid: false };
-  const tanH = Math.tan(clamp(Number(config.hfov) || 90, 40, 130) * DEG2RAD / 2);
-  const aspect = Math.max(Number(config.aspect) || 1, 1e-6);
-  const tanV = tanH / aspect;
-  const planeHalfH = Math.min(tanV, tanH / Math.max(eyeAspect, 1e-6));
+  const displayAspect = Math.max(Number(config.aspect) || 1, 1e-6);
+  const refTanH = 1; // tan(90 degrees / 2)
+  const refTanV = refTanH / displayAspect;
+  const planeHalfH = Math.min(refTanV, refTanH / Math.max(eyeAspect, 1e-6));
   const planeHalfW = planeHalfH * eyeAspect;
   const px = dx / -dz;
   const py = dy / -dz;

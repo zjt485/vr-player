@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import { createStaticServer } from '../serve.mjs';
+import { APP_VERSION } from '../../js/config.js';
 import {
   ROOT,
   assertChecksClose,
@@ -88,7 +89,8 @@ test('PWA assets use /vr-player/ relative URLs, standalone manifest, real icon d
 
   const swSource = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   assert.match(swSource, /const CACHE_PREFIX = 'vrflow-static-'/);
-  assert.match(swSource, /const CACHE_VERSION = '1\.0\.0'/);
+  assert.ok(swSource.includes(`const CACHE_VERSION = '${APP_VERSION}';`),
+    'sw.js CACHE_VERSION must match js/config.js APP_VERSION');
   const assetBlock = swSource.match(/const ASSET_PATHS = \[([\s\S]*?)\];/);
   assert.ok(assetBlock, 'sw.js should enumerate its app-shell asset list');
   const assetPaths = [...assetBlock[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -135,10 +137,17 @@ test('Sub-path service worker: versioned cache, old-cache cleanup, offline reope
     assert.equal(registration.controller, `${baseUrl}sw.js`);
     assert.ok(['activated', 'activating'].includes(registration.state));
 
+    const swSource = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    const versionMatch = swSource.match(/const CACHE_VERSION = '(\d+)\.(\d+)\.(\d+)';/);
+    assert.ok(versionMatch, 'sw.js should declare a numeric CACHE_VERSION');
+    const currentVersion = versionMatch.slice(1, 4).join('.');
+    const nextVersion = `${versionMatch[1]}.${versionMatch[2]}.${Number(versionMatch[3]) + 1}`;
+    const currentCache = `vrflow-static-${currentVersion}`;
+    const nextCache = `vrflow-static-${nextVersion}`;
     const snapshot = await waitForCacheSnapshot(page,
-      (state) => Boolean(state['vrflow-static-1.0.0'] && state['vrflow-static-1.0.0'].length >= 20), 15000);
-    assert.deepEqual(Object.keys(snapshot), ['vrflow-static-1.0.0']);
-    const cached = snapshot['vrflow-static-1.0.0'];
+      (state) => Boolean(state[currentCache] && state[currentCache].length >= 20), 15000);
+    assert.deepEqual(Object.keys(snapshot), [currentCache]);
+    const cached = snapshot[currentCache];
     assert.ok(cached.length >= 20);
     for (const url of cached) {
       assert.ok(url.startsWith(baseUrl), `cache contains a URL outside the /vr-player/ scope: ${url}`);
@@ -164,8 +173,10 @@ test('Sub-path service worker: versioned cache, old-cache cleanup, offline reope
     }
 
     // Simulate publishing a new service worker version: old vrflow-static-* caches must be removed.
-    const swSource = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    upgradedSource = swSource.replace("const CACHE_VERSION = '1.0.0';", "const CACHE_VERSION = '1.0.1';");
+    upgradedSource = swSource.replace(
+      `const CACHE_VERSION = '${currentVersion}';`,
+      `const CACHE_VERSION = '${nextVersion}';`,
+    );
     assert.notEqual(upgradedSource, swSource);
     server.swOverride = upgradedSource;
     await page.evaluate(async () => {
@@ -173,10 +184,10 @@ test('Sub-path service worker: versioned cache, old-cache cleanup, offline reope
       await reg.update();
     });
     const upgradedSnapshot = await waitForCacheSnapshot(page,
-      (state) => Boolean(state['vrflow-static-1.0.1'] && !state['vrflow-static-1.0.0']), 20000);
-    assert.deepEqual(Object.keys(upgradedSnapshot), ['vrflow-static-1.0.1']);
-    assert.ok(upgradedSnapshot['vrflow-static-1.0.1'].some((url) => url.endsWith('/js/main.js')));
-    assert.ok(upgradedSnapshot['vrflow-static-1.0.1'].some((url) => url.endsWith('/js/shaders/fragment.glsl')));
+      (state) => Boolean(state[nextCache] && !state[currentCache]), 20000);
+    assert.deepEqual(Object.keys(upgradedSnapshot), [nextCache]);
+    assert.ok(upgradedSnapshot[nextCache].some((url) => url.endsWith('/js/main.js')));
+    assert.ok(upgradedSnapshot[nextCache].some((url) => url.endsWith('/js/shaders/fragment.glsl')));
 
     // Offline navigation/reopen from cache, choose a local file, real WebGL pixels still work.
     await context.setOffline(true);
@@ -198,9 +209,9 @@ test('Sub-path service worker: versioned cache, old-cache cleanup, offline reope
     assert.equal(offlineState.swControlled, true);
     assert.ok((await page.evaluate(() => document.querySelector('#video').currentSrc)).startsWith('blob:'));
     const offlineCacheAfter = await readCacheSnapshot(page);
-    assert.deepEqual(Object.keys(offlineCacheAfter), ['vrflow-static-1.0.1']);
-    assert.equal(offlineCacheAfter['vrflow-static-1.0.1'].length, offlineCacheBefore['vrflow-static-1.0.1'].length);
-    for (const url of offlineCacheAfter['vrflow-static-1.0.1']) {
+    assert.deepEqual(Object.keys(offlineCacheAfter), [nextCache]);
+    assert.equal(offlineCacheAfter[nextCache].length, offlineCacheBefore[nextCache].length);
+    for (const url of offlineCacheAfter[nextCache]) {
       assert.equal(/\.(mp4|webm|mov|mkv|m4v)$/i.test(url) || url.includes('/tests/'), false);
     }
 

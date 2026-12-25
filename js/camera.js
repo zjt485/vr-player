@@ -44,15 +44,23 @@ export function normalizeDirection(direction) {
 /**
  * Convert screen NDC (x right, y up) to a view-space ray. hFov is degrees
  * and aspect is display width / display height.
- * vFov = 2 * atan(tan(hFov / 2) / aspect).
+ * Rectilinear: vFov = 2 * atan(tan(hFov / 2) / aspect).
+ * Cylindrical: horizontal angle is linear in NDC and the vertical component
+ * is ndc.y * (hFov / 2) / aspect, so vFov = 2 * atan((hFov / 2) / aspect).
  */
 export function getLocalViewRay(ndcX, ndcY, aspect, hfovDeg, viewMode = 'rectilinear') {
   const halfHfov = Math.max(0.001, Math.min(179.8, hfovDeg)) * DEG2RAD / 2;
   const tanH = Math.tan(halfHfov);
-  const tanV = tanH / Math.max(aspect, 1e-6);
+  const safeAspect = Math.max(aspect, 1e-6);
+  const tanV = tanH / safeAspect;
   if (viewMode === 'cylindrical') {
     const angle = ndcX * halfHfov;
-    return normalizeDirection([Math.sin(angle), ndcY * tanV, -Math.cos(angle)]);
+    // Use the same half-FOV angular scale vertically instead of tan(hFov/2).
+    // That keeps a near-axis object's width and height equal (no tan(h)/h
+    // horizontal stretch) while the horizontal angle stays linear.
+    return normalizeDirection([
+      Math.sin(angle), ndcY * halfHfov / safeAspect, -Math.cos(angle),
+    ]);
   }
   return normalizeDirection([ndcX * tanH, ndcY * tanV, -1]);
 }
@@ -74,8 +82,10 @@ export function getCameraRay(ndcX, ndcY, options) {
   }));
 }
 
-export function verticalFovDegrees(hfovDeg, aspect) {
-  const half = Math.atan(Math.tan(hfovDeg * DEG2RAD / 2) / Math.max(aspect, 1e-6));
+export function verticalFovDegrees(hfovDeg, aspect, viewMode = 'rectilinear') {
+  const safeAspect = Math.max(aspect, 1e-6);
+  const halfH = hfovDeg * DEG2RAD / 2;
+  const half = Math.atan((viewMode === 'cylindrical' ? halfH : Math.tan(halfH)) / safeAspect);
   return 2 * half * RAD2DEG;
 }
 
@@ -98,7 +108,7 @@ export function applyVr180Limit(view, aspect) {
   const hfov = clamp(Number(view.hfov) || 90, 1, 179);
   const safeAspect = Math.max(Number(aspect) || 1, 1e-6);
   const halfH = hfov * DEG2RAD / 2;
-  const halfV = Math.atan(Math.tan(halfH) / safeAspect);
+  const halfV = Math.atan((view.viewMode === 'cylindrical' ? halfH : Math.tan(halfH)) / safeAspect);
   const maxYaw = Math.max(0, Math.PI / 2 - halfH) * RAD2DEG;
   const maxPitch = Math.max(0, Math.PI / 2 - halfV) * RAD2DEG;
   next.yaw = clamp(normalizeYaw(Number(view.yaw) || 0), -maxYaw, maxYaw);

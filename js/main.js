@@ -46,7 +46,7 @@ const ELEMENT_IDS = [
   'clearAllHome', 'homeStorageNote', 'homeDropOverlay', 'homeToast',
   'playerView', 'stage', 'canvasLayer', 'safeBox', 'viewport', 'glCanvas',
   'bufferingOverlay', 'bufferingText', 'playPrompt', 'errorOverlay', 'errorTitle',
-  'errorMessage', 'errorDetail', 'errorSwitchBtn', 'errorHomeBtn', 'playerHeader',
+  'errorMessage', 'errorDetail', 'errorRetryBtn', 'errorSwitchBtn', 'errorHomeBtn', 'playerHeader',
   'backBtn', 'fileName', 'formatBadge', 'switchBtn', 'lockBtn', 'settingsBtn',
   'playerFooter', 'currentTime', 'seekBar', 'duration', 'timelineFill',
   'abMarkerA', 'abMarkerB', 'rewindBtn', 'playBtn', 'playIcon', 'pauseIcon',
@@ -103,6 +103,13 @@ function readableError(error) {
   return message.length > 180 ? `${message.slice(0, 177)}…` : message;
 }
 
+// SVGElement has no reflected `hidden` property; setting it only creates an
+// expando and never changes the rendered icon. The attribute toggle works
+// with the stylesheet's [hidden] rule for both HTML and SVG elements.
+function setElementHidden(element, hidden) {
+  if (element) element.toggleAttribute('hidden', Boolean(hidden));
+}
+
 class VrFlowApp {
   constructor() {
     this.dom = {};
@@ -143,6 +150,7 @@ class VrFlowApp {
     this.fullscreenMode = null;
     this.lastFocusBeforeDrawer = null;
     this.pendingResume = false;
+    this.seekDragging = false;
     this.dragDepth = 0;
     this.autosaveSuppressed = false;
     this.saveTimer = null;
@@ -156,6 +164,8 @@ class VrFlowApp {
     this.confirmResolver = null;
     this.stats = {
       fps: 0,
+      videoFps: 0,
+      redrawFps: 0,
       uploadsPerSecond: 0,
       uploadMsEma: 0,
       renderMsEma: 0,
@@ -276,6 +286,7 @@ class VrFlowApp {
     d.resumeBtn.addEventListener('click', () => picker(true));
     d.switchBtn.addEventListener('click', () => picker(false));
     d.errorSwitchBtn.addEventListener('click', () => picker(false));
+    d.errorRetryBtn.addEventListener('click', () => this.retryRendering());
     d.fileInput.addEventListener('change', () => this.handleFileInput());
 
     d.backBtn.addEventListener('click', () => this.goHome({ save: true }));
@@ -310,6 +321,17 @@ class VrFlowApp {
       this.media.seek(target);
       this.updateTimeUi(target);
     });
+    d.seekBar.addEventListener('pointerdown', () => {
+      this.seekDragging = true;
+    });
+    const finishSeekDrag = () => {
+      if (!this.seekDragging) return;
+      this.seekDragging = false;
+      this.updateTimeUi();
+    };
+    d.seekBar.addEventListener('change', finishSeekDrag);
+    window.addEventListener('pointerup', finishSeekDrag);
+    window.addEventListener('pointercancel', finishSeekDrag);
 
     d.projectionSelect.addEventListener('change', () => {
       this.applyConfigPatch({ projection: d.projectionSelect.value });
@@ -804,6 +826,8 @@ class VrFlowApp {
       ['源帧率（容器）', containerFps ? `${containerFps.toFixed(3)} fps` : '不可用'],
       ['源帧率（实测）', sourceFpsText],
       ['渲染 FPS', `${this.stats.fps.toFixed(1)} fps`],
+      ['视频新帧', `${this.stats.videoFps.toFixed(1)} fps（rVFC/rAF 上传）`],
+      ['视角重绘', `${this.stats.redrawFps.toFixed(1)} fps（相机/UI 重绘）`],
       ['解码丢帧', droppedText],
       ['Canvas 尺寸', canvasSize],
       ['WebGL 版本', r ? r.glVersion : '不可用'],
@@ -811,7 +835,7 @@ class VrFlowApp {
       ['GPU 渲染器', r ? r.rendererName : '不可用'],
       ['投影', `${projectionLabel(s.projection)} · ${layoutLabel(s.layout)} · ${s.eye === 'left' ? '左眼' : '右眼'}`],
       ['观看投影', VIEW_MODE_LABELS[s.viewMode] || s.viewMode],
-      ['FOV / 姿态', `H ${s.hfov.toFixed(0)}° / V ${verticalFovDegrees(s.hfov, this.currentAspect()).toFixed(1)}° · yaw ${this.smooth.yaw.toFixed(1)}° pitch ${this.smooth.pitch.toFixed(1)}° roll ${this.smooth.roll.toFixed(1)}°`],
+      ['FOV / 姿态', `H ${s.hfov.toFixed(0)}° / V ${verticalFovDegrees(s.hfov, this.currentAspect(), s.viewMode).toFixed(1)}° · yaw ${this.smooth.yaw.toFixed(1)}° pitch ${this.smooth.pitch.toFixed(1)}° roll ${this.smooth.roll.toFixed(1)}°`],
       ['画质', `${qualityText} · 输出 ${out ? `${out.width}×${out.height}` : '不可用'}`],
       ['上传（CPU 提交）', m ? `texImage2D ${m.texImage2DCalls} 次 / texSubImage2D ${m.texSubImage2DCalls} 次 · ${m.frameUploads} 帧 · ${(m.uploadBytes / 1000000).toFixed(1)} MB · EMA ${m.uploadMsEma.toFixed(2)} ms` : '不可用'],
       ['着色器（CPU 提交）', m ? `EMA ${m.renderMsEma.toFixed(2)} ms · ${m.framesRendered} 次绘制` : '不可用'],
@@ -953,6 +977,47 @@ class VrFlowApp {
     );
   }
 
+  retryRendering() {
+    if (!this.playerActive || !this.currentFile) return;
+    if (this.errorKind !== 'renderer-oom' && this.errorKind !== 'renderer-upload') return;
+    this.openSelectedFile(this.currentFile, { fromResume: true });
+  }
+
+  /**
+   * One error path for the first capture and every later rVFC/rAF frame.
+   * "no-frame" is a recoverable wait and is intentionally not handled here;
+   * texture allocation/upload errors stop the pipeline instead of retrying
+   * forever while the video keeps decoding and playing.
+   */
+  handleUploadFailure(result) {
+    if (!result || result.uploaded) return false;
+    if (result.reason === 'texture-limit') {
+      this.showTextureLimitError(this.dom.video.videoWidth, this.dom.video.videoHeight);
+      return true;
+    }
+    if (result.reason !== 'upload-error') return false;
+    if (this.renderer?.contextLost) return true;
+    const error = result.error;
+    if (result.outOfMemory) {
+      this.failPlayback(
+        '显存不足，无法继续渲染',
+        'WebGL 分配或上传视频纹理时报告显存不足。已暂停播放并释放纹理。请换用较低分辨率的片源，或点击“重试渲染”；降低 Canvas 输出画质不能缩小源视频纹理。',
+        `WebGL 错误：${readableError(error)}`,
+        'renderer-oom',
+      );
+    } else {
+      this.failPlayback(
+        '视频画面渲染失败',
+        'WebGL 无法继续上传视频帧。已暂停播放并释放纹理。请点击“重试渲染”；如果仍然失败，请换一个视频。',
+        `WebGL 错误：${readableError(error)}`,
+        'renderer-upload',
+      );
+    }
+    this.renderer?.releaseSource();
+    if (this.debugVisible()) this.updateDebugPanel();
+    return true;
+  }
+
   /* ---------- File flow ---------- */
 
   requestFilePicker(resume = false) {
@@ -993,6 +1058,9 @@ class VrFlowApp {
       this.dom.errorDetail.textContent = '';
       this.dom.errorDetail.hidden = true;
     }
+    // Only renderer resource failures can be retried without picking a file.
+    const retryable = this.errorKind === 'renderer-oom' || this.errorKind === 'renderer-upload';
+    this.dom.errorRetryBtn.hidden = !retryable;
     this.dom.errorOverlay.hidden = false;
   }
 
@@ -1047,6 +1115,8 @@ class VrFlowApp {
     if (this.dom.video.ended && !(this.state.abEnabled && this.state.abB)) {
       this.media.seek(0);
     }
+    // Retry directly from the click. The browser grants a fresh gesture to
+    // this play() call even when the first automatic attempt was rejected.
     this.media.play();
   }
 
@@ -1088,6 +1158,7 @@ class VrFlowApp {
     this.currentIdentity = null;
     this.currentFile = null;
     this.abSeeking = false;
+    this.seekDragging = false;
     this.lastAutoSaveAt = 0;
     this.autoStep = 2;
     this.governor = new AutoQualityGovernor(2);
@@ -1115,8 +1186,10 @@ class VrFlowApp {
     this.currentGeneration = generation;
     this.currentFile = file;
     // Never let a new source briefly inherit the previous file's audio/rate
-    // state before its own record has been read.
-    this.media.setMuted(DEFAULT_STATE.muted);
+    // state before its own record has been read. Load muted first: the saved
+    // mute choice (and saved progress) is only known after the async record
+    // lookup, so playing with sound before that leaks the opening audio.
+    this.media.setMuted(true);
     this.media.setPlaybackRate(DEFAULT_STATE.playbackRate);
     this.media.setLoop(DEFAULT_STATE.loop);
     this.media.play();
@@ -1158,7 +1231,6 @@ class VrFlowApp {
       }
       this.snapSmoothToState();
       this.media.setPlaybackRate(this.state.playbackRate);
-      this.media.setMuted(this.state.muted);
       this.media.setLoop(this.state.loop);
       this.dom.speedSelect.value = String(this.state.playbackRate);
       this.syncControls();
@@ -1171,6 +1243,9 @@ class VrFlowApp {
         if (duration > 0) startAt = Math.min(record.position, Math.max(0, duration - 0.5));
         if (startAt > 0) this.media.seek(startAt);
       }
+      // The record has now been verified, its position seek has been issued
+      // and the saved mute choice is known. Only now may sound resume.
+      this.media.setMuted(this.state.muted);
 
       const rendererReady = await this.ensureRendererReady();
       if (generation !== this.currentGeneration || !this.playerActive) return;
@@ -1293,6 +1368,7 @@ class VrFlowApp {
     if (this.fullscreenMode) this.exitFullscreen();
     this.releaseWakeLock();
     this.media.close();
+    this.seekDragging = false;
     this.playerActive = false;
     this.loading = false;
     this.buffering = false;
@@ -1320,6 +1396,8 @@ class VrFlowApp {
   resetStats() {
     this.stats = {
       fps: 0,
+      videoFps: 0,
+      redrawFps: 0,
       uploadsPerSecond: 0,
       uploadMsEma: 0,
       renderMsEma: 0,
@@ -1342,6 +1420,8 @@ class VrFlowApp {
       total: quality ? quality.totalVideoFrames : null,
     };
     this.stats.fps = 0;
+    this.stats.videoFps = 0;
+    this.stats.redrawFps = 0;
     this.stats.uploadsPerSecond = 0;
   }
 
@@ -1378,6 +1458,11 @@ class VrFlowApp {
     const dt = Math.max(0.05, (now - prev.time) / 1000);
     const fps = Math.max(0, (m.framesRendered - prev.frames) / dt);
     const uploadsPerSecond = Math.max(0, (m.frameUploads - prev.uploads) / dt);
+    // New decoded video frames are counted separately from camera/UI redraws.
+    // `fps` stays the raw rendered-frame count; the auto-quality governor only
+    // consumes the actual new-frame delivery rate.
+    const videoFps = uploadsPerSecond;
+    const redrawFps = Math.max(0, fps - videoFps);
     const quality = this.readVideoQuality();
     const droppedFrames = quality ? quality.droppedVideoFrames : null;
     const droppedDelta = quality && prev.dropped !== null
@@ -1394,14 +1479,16 @@ class VrFlowApp {
       bottleneck = '上传提交较慢（CPU，非 GPU 耗时）';
     } else if (m.renderMsEma > 8) {
       bottleneck = '着色器提交较慢（CPU，非 GPU 耗时）';
-    } else if (expectedFps && fps > 0 && fps < expectedFps * 0.8
+    } else if (expectedFps && videoFps > 0 && videoFps < expectedFps * 0.8
       && this.dom.glCanvas.width * this.dom.glCanvas.height > 1500000) {
-      bottleneck = '帧率偏低，可能是填充 / GPU（推断）';
-    } else if (expectedFps && fps > 0 && fps < expectedFps * 0.8) {
-      bottleneck = '帧率低于实测源帧率（原因需结合设备）';
+      bottleneck = '视频新帧低于期望，可能是填充 / GPU（推断）';
+    } else if (expectedFps && videoFps > 0 && videoFps < expectedFps * 0.8) {
+      bottleneck = '视频新帧低于期望（原因需结合设备）';
     }
     this.stats = {
       fps,
+      videoFps,
+      redrawFps,
       uploadsPerSecond,
       uploadMsEma: m.uploadMsEma,
       renderMsEma: m.renderMsEma,
@@ -1419,9 +1506,12 @@ class VrFlowApp {
     };
     if (this.state.quality === 'auto' && this.pipelineActive && this.media.playing && expectedFps
       && quality && droppedDelta !== null) {
-      const cpuMs = m.uploadMsEma + m.renderMsEma;
       const result = this.governor.observe({
-        fps, expectedFps, cpuMs, droppedDelta,
+        fps: videoFps,
+        expectedFps,
+        cpuMs: m.renderMsEma,
+        droppedDelta,
+        uploadMs: m.uploadMsEma,
       });
       if (result.changed) {
         this.autoStep = result.step;
@@ -1466,9 +1556,7 @@ class VrFlowApp {
     if (this.maybeEnforceAB()) return false;
     const result = this.renderer.uploadVideo(this.dom.video, performance.now());
     if (!result.uploaded) {
-      if (result.reason === 'texture-limit') {
-        this.showTextureLimitError(this.dom.video.videoWidth, this.dom.video.videoHeight);
-      }
+      this.handleUploadFailure(result);
       return false;
     }
     this.renderNow(performance.now());
@@ -1483,12 +1571,7 @@ class VrFlowApp {
     if (metadata) this.observeFrameMetadata(metadata);
     const result = this.renderer.uploadVideo(this.dom.video, now);
     if (!result.uploaded) {
-      if (result.reason === 'texture-limit') {
-        this.showTextureLimitError(this.dom.video.videoWidth, this.dom.video.videoHeight);
-      } else if (result.reason === 'upload-error') {
-        this.showToast('视频纹理上传失败，请重试或换一个视频');
-        if (this.debugVisible()) this.updateDebugPanel();
-      }
+      this.handleUploadFailure(result);
       return;
     }
     this.renderNow(now);
@@ -1534,19 +1617,23 @@ class VrFlowApp {
   updatePlaybackUi() {
     const d = this.dom;
     const playing = Boolean(this.media?.playing);
-    d.playIcon.hidden = playing;
-    d.pauseIcon.hidden = !playing;
+    setElementHidden(d.playIcon, playing);
+    setElementHidden(d.pauseIcon, !playing);
     d.playBtn.setAttribute('aria-label', playing ? '暂停' : '播放');
     d.playBtn.title = playing ? '暂停' : '播放';
-    d.muteIcon.hidden = !this.state.muted;
-    d.volumeIcon.hidden = this.state.muted;
+    setElementHidden(d.muteIcon, !this.state.muted);
+    setElementHidden(d.volumeIcon, this.state.muted);
     d.muteBtn.setAttribute('aria-label', this.state.muted ? '取消静音' : '静音');
     d.muteBtn.setAttribute('aria-pressed', String(Boolean(this.state.muted)));
     d.speedSelect.value = String(this.state.playbackRate);
     d.lockBtn.setAttribute('aria-pressed', String(this.touchLocked));
     d.lockBadge.hidden = !this.touchLocked;
     d.stage.classList.toggle('is-touch-locked', this.touchLocked);
-    const promptVisible = Boolean(this.needsPlayGesture) && !this.loading
+    // Waiting for a user gesture and waiting for the first decoded frame are
+    // independent. The prompt must stay reachable while loading is still
+    // true, otherwise a rejected autoplay with only metadata available has
+    // no playable control at all.
+    const promptVisible = Boolean(this.needsPlayGesture)
       && !this.errorActive && !this.touchLocked && this.playerActive && !this.contextLostUi;
     d.playPrompt.hidden = !promptVisible;
     if (promptVisible) {
@@ -1558,7 +1645,11 @@ class VrFlowApp {
   }
 
   async togglePlayback() {
-    if (!this.playerActive || this.loading || this.errorActive || this.textureLimitError) return;
+    if (!this.playerActive || this.errorActive || this.textureLimitError) return;
+    // After an autoplay rejection the gesture prompt is the only way to get a
+    // fresh user activation, so allow this retry even while the first frame
+    // is still being awaited.
+    if (this.loading && !this.needsPlayGesture) return;
     this.revealControls();
     if (this.media.playing) {
       this.media.pause();
@@ -1600,7 +1691,9 @@ class VrFlowApp {
     const safeCurrent = clamp(current, 0, duration > 0 ? duration : Math.max(0, current));
     const percent = duration > 0 ? clamp(safeCurrent / duration * 100, 0, 100) : 0;
     d.timelineFill.style.width = `${percent}%`;
-    if (document.activeElement !== d.seekBar) {
+    // Focus alone must not freeze the thumb: only an active pointer drag owns
+    // the slider value. Keyboard input still works via the change handler.
+    if (!this.seekDragging) {
       d.seekBar.value = String(safeCurrent);
     }
     d.currentTime.textContent = formatTime(safeCurrent);
@@ -1998,7 +2091,7 @@ class VrFlowApp {
       if (event.key === 'Tab') this.trapDrawerFocus(event);
       return;
     }
-    if (this.errorActive || this.touchLocked || this.loading) return;
+    if (this.errorActive || this.touchLocked || (this.loading && !this.needsPlayGesture)) return;
     const target = event.target;
     if (target instanceof Element
       && target.closest('input, select, textarea, [contenteditable="true"]')) return;
@@ -2139,8 +2232,8 @@ class VrFlowApp {
 
   updateFullscreenUi() {
     const active = this.fullscreenActive();
-    this.dom.fullscreenIcon.hidden = active;
-    this.dom.exitFullscreenIcon.hidden = !active;
+    setElementHidden(this.dom.fullscreenIcon, active);
+    setElementHidden(this.dom.exitFullscreenIcon, !active);
     this.dom.fullscreenBtn.setAttribute('aria-pressed', String(active));
     this.dom.fullscreenBtn.setAttribute('aria-label', active ? '退出全屏' : '进入全屏');
     this.dom.fullscreenBtn.title = active ? '退出全屏' : '全屏';

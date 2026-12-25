@@ -100,3 +100,20 @@ test('CPU submit spikes participate in lowering, but large CPU cost never counts
   governor.observe(spike);
   assert.equal(governor.step, 0);
 });
+
+test('auto governor treats decode and source-upload limits as neutral, not output-quality signals', () => {
+  const governor = new AutoQualityGovernor(2, { downAfter: 2, upAfter: 2, cooldownWindows: 0 });
+  const decodeLimited = { fps: 10, expectedFps: 30, cpuMs: 1, droppedDelta: 3 };
+  governor.observe(decodeLimited);
+  governor.observe(decodeLimited);
+  assert.equal(governor.step, 2);
+  assert.equal(governor.badStreak, 0);
+  const uploadLimited = { fps: 30, expectedFps: 30, cpuMs: 1, droppedDelta: 0, uploadMs: 20 };
+  governor.observe(uploadLimited);
+  governor.observe(uploadLimited);
+  assert.equal(governor.step, 2);
+  assert.equal(governor.goodStreak, 0);
+  const outputLimited = { fps: 10, expectedFps: 30, cpuMs: 1, droppedDelta: 0, uploadMs: 0.5 };
+  governor.observe(outputLimited);
+  assert.equal(governor.observe(outputLimited).direction, 'down');
+});

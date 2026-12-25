@@ -38,6 +38,13 @@ function linkProgram(gl, vertexSource, fragmentSource) {
   return program;
 }
 
+function webglFailure(message, code) {
+  const error = new Error(message);
+  error.name = 'WebGLResourceError';
+  error.webglCode = code;
+  return error;
+}
+
 export class Renderer {
   constructor(canvas, { onContextLost, onContextRestored, onFatal } = {}) {
     this.canvas = canvas;
@@ -77,6 +84,7 @@ export class Renderer {
     // Reused by uploadVideo so the per-frame path does not allocate result objects.
     this.uploadResult = {
       uploaded: false, reason: 'idle', ms: 0, width: 0, height: 0, error: null,
+      outOfMemory: false,
     };
     this.contextOptions = {
       alpha: false,
@@ -268,7 +276,7 @@ export class Renderer {
       this.texture = null;
       this.metrics.texturesDeleted += 1;
       this.metrics.liveTextures = 0;
-      throw new Error(`WebGL 纹理分配失败（错误 ${error}）`);
+      throw webglFailure(`WebGL 纹理分配失败（错误 ${error}）`, error);
     }
   }
 
@@ -281,6 +289,7 @@ export class Renderer {
     result.width = 0;
     result.height = 0;
     result.error = null;
+    result.outOfMemory = false;
     if (!this.ready || this.contextLost || !gl || gl.isContextLost()) {
       return result;
     }
@@ -317,13 +326,17 @@ export class Renderer {
       this.metrics.texSubImage2DCalls += 1;
       if (!this.firstUploadChecked) {
         const error = gl.getError();
+        if (error !== gl.NO_ERROR) throw webglFailure(`WebGL 视频上传失败（错误 ${error}）`, error);
+        // Only mark the upload path verified after it really succeeded. A
+        // failed first attempt must keep checking the next attempt instead of
+        // silently accepting a broken texture forever.
         this.firstUploadChecked = true;
-        if (error !== gl.NO_ERROR) throw new Error(`WebGL 视频上传失败（错误 ${error}）`);
       }
     } catch (error) {
       this.lastError = error;
       result.reason = 'upload-error';
       result.error = error;
+      result.outOfMemory = Boolean(gl && error?.webglCode === gl.OUT_OF_MEMORY);
       return result;
     }
     const uploadMs = performance.now() - start;

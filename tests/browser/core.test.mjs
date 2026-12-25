@@ -186,10 +186,19 @@ test('Projection modes genuinely differ: rectilinear, cylindrical low-distortion
     await seekToPaused(page, 0.5);
     await page.evaluate(() => window.__vrflowTest.captureNow());
     await setDrawerRanges(page, { yawRange: 25, pitchRange: 10, rollRange: 0 });
-    const points = [[0.4, 0.4], [0.46, 0.53], [0.56, 0.48], [0.6, 0.62], [0.38, 0.6]];
+    // Keep the original detail probes and add a regular grid: after the
+    // cylindrical vertical scale was corrected (no tan(hFov/2) stretch),
+    // five isolated points can coincide on the same uniform background in
+    // two modes. The grid keeps the "genuinely different pixels" assertion
+    // meaningful instead of relying on one lucky sample.
+    const detailPoints = [[0.4, 0.4], [0.46, 0.53], [0.56, 0.48], [0.6, 0.62], [0.38, 0.6]];
+    const points = [...detailPoints];
+    for (let iy = 0; iy < 8; iy += 1) {
+      for (let ix = 0; ix < 8; ix += 1) points.push([0.15 + ix * 0.1, 0.15 + iy * 0.1]);
+    }
     const rect = await getReferenceChecks(page, points);
     assertChecksClose(assert, rect, 8);
-    assert.ok(rect.every((check) => check.uv.valid));
+    assert.ok(rect.slice(0, detailPoints.length).every((check) => check.uv.valid));
 
     await setDrawerSelect(page, 'viewModeSelect', 'cylindrical');
     const cylindrical = await getReferenceChecks(page, points);
@@ -1172,6 +1181,56 @@ test('play() rejection shows a gesture prompt; bad media shows an error; simulat
     assert.match(await page.locator('#errorTitle').textContent(), /源视频超过纹理上限/);
     assert.match(await page.locator('#errorMessage').textContent(), /降低 Canvas 输出画质不会解决/);
     assert.match(await page.locator('#errorMessage').textContent(), /1024×512.*512/);
+  }, { allowConsoleErrors: true });
+});
+
+test('WebGL OUT_OF_MEMORY stops playback and the retry button recovers after memory is available', { timeout: 60000 }, async () => {
+  await withPage({}, async ({ page }) => {
+    await page.evaluate(async () => {
+      const app = window.__vrflowApp;
+      await app.renderer.readyPromise;
+      const gl = app.renderer.gl;
+      const realTexImage2D = gl.texImage2D.bind(gl);
+      const realGetError = gl.getError.bind(gl);
+      let failNextAllocation = true;
+      window.__oomAllocations = 0;
+      window.__restoreGL = () => {
+        gl.texImage2D = realTexImage2D;
+        gl.getError = realGetError;
+      };
+      gl.texImage2D = () => { failNextAllocation = true; window.__oomAllocations += 1; };
+      gl.getError = () => {
+        if (failNextAllocation) {
+          failNextAllocation = false;
+          return gl.OUT_OF_MEMORY;
+        }
+        return realGetError();
+      };
+    });
+    await openFixture(page, fixturePath('vr180-sbs.mp4'), { wait: false });
+    await page.waitForFunction(() => {
+      const state = window.__vrflowTest.getState();
+      return state.errorActive && state.errorKind === 'renderer-oom';
+    });
+    const stopped = await stateOf(page);
+    assert.equal(stopped.video.paused, true);
+    assert.equal(stopped.pipelineActive, false);
+    assert.ok(stopped.metrics.liveTextures === 0, 'OOM must release the source texture');
+    assert.ok(await page.evaluate(() => window.__oomAllocations) <= 5, 'must not retry allocation forever');
+    assert.match(await page.locator('#errorTitle').textContent(), /显存不足/);
+    assert.match(await page.locator('#errorMessage').textContent(), /较低分辨率|重试渲染/);
+    assert.equal(await page.locator('#errorRetryBtn').isVisible(), true);
+    await page.evaluate(() => window.__restoreGL());
+    await page.locator('#errorRetryBtn').click();
+    await page.waitForFunction(() => {
+      const state = window.__vrflowTest.getState();
+      return !state.errorActive && state.pipelineActive && !state.video.paused
+        && state.metrics.frameUploads > 0 && document.querySelector('#errorOverlay').hidden;
+    });
+    const recovered = await stateOf(page);
+    assert.equal(recovered.errorKind, null);
+    assert.equal(recovered.video.muted, false);
+    assert.equal(await page.locator('#errorOverlay').isHidden(), true);
   }, { allowConsoleErrors: true });
 });
 

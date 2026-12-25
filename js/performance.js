@@ -73,13 +73,14 @@ export class AutoQualityGovernor {
     this.highRatio = options.highRatio ?? 0.94;
     this.highCpuMs = options.highCpuMs ?? 14;
     this.lowCpuMs = options.lowCpuMs ?? 9;
+    this.highUploadMs = options.highUploadMs ?? 8;
     this.step = Math.max(this.minStep, Math.min(this.maxStep, initialStep));
     this.cooldown = 0;
     this.badStreak = 0;
     this.goodStreak = 0;
   }
 
-  observe({ fps, expectedFps, cpuMs = 0, droppedDelta = 0 }) {
+  observe({ fps, expectedFps, cpuMs = 0, droppedDelta = 0, uploadMs = 0 }) {
     if (this.cooldown > 0) {
       this.cooldown -= 1;
       this.badStreak = 0;
@@ -87,6 +88,17 @@ export class AutoQualityGovernor {
       return { step: this.step, changed: false, direction: null };
     }
     if (!Number.isFinite(fps) || !Number.isFinite(expectedFps) || fps <= 0 || expectedFps <= 0) {
+      return { step: this.step, changed: false, direction: null };
+    }
+    // A decode or source-upload bottleneck is not fixed by shrinking the
+    // output Canvas: the source texture upload and video decode work stay the
+    // same size. Treat those windows as neutral instead of blindly lowering
+    // the output quality. A high output submit cost can still lower.
+    const decodeBound = droppedDelta > 1 && cpuMs <= this.highCpuMs;
+    const uploadBound = uploadMs > this.highUploadMs && cpuMs <= this.highCpuMs;
+    if (decodeBound || uploadBound) {
+      this.badStreak = 0;
+      this.goodStreak = 0;
       return { step: this.step, changed: false, direction: null };
     }
     const ratio = fps / expectedFps;
