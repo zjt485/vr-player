@@ -105,6 +105,7 @@
 
 - 未开启 GitHub Pages、未改仓库可见性或做任何上传；子路径验收由本地 `tests/serve.mjs` 模拟，真实 Pages 域名/HTTPS 行为需部署后复核。
 - MP4 稀疏探测已支持常见 `st3d`、`sv3d`（`equi`/`ytmp`/`mshp`）与 `GSpherical` XMP 空间元数据；WebM/MKV 容器空间元数据仍未解析，无元数据且无关键字时按宽高比建议并标“不确定”。“未知”字段在调试面板显示不可用。
-- 1.0.6 新增真实 VR 影片实播回归（`tests/browser/playback-audit.test.mjs` 6 项 + `tests/unit/mp4probe.test.mjs` 3 项 + `detector.test.mjs` 新增 2 项）：失焦后手势复位、AB 优先于原生 `video.loop`、加载期禁用进度条与切后台清空拖动状态、`ended` 回退清除重播遮罩、“人物观影”预设撤销态同步、视角锁定轻触不误弹提示；`npm test` 53 单测 + 55 浏览器用例与 1–4 轮 24 项审查回归全部通过（桌面 Chrome，非 iPhone 真机）。
+- 1.0.6 新增真实 VR 影片实播回归（`tests/browser/playback-audit.test.mjs` 6 项 + `tests/unit/mp4probe.test.mjs` 3 项 + `detector.test.mjs` 新增 2 项）：失焦后手势复位、AB 优先于原生 `video.loop`、加载期禁用进度条与切后台清空拖动状态、`ended` 回退清除重播遮罩、“人物观影”预设撤销态同步、视角锁定轻触不误弹提示。
+- 1.1.0 新增：第六轮独立评审回归 `VRFlow-review-6.test.mjs`（9/9 通过：旧自动猜测纠正、手动保留、单次探测与慢读刷新、`st3d mode 3`、`mshp` 不强判、缺失裁剪字段防误判、文件名与元数据冲突降级）；新投影与校准单测 `tests/unit/panini-stereo.test.mjs`（7 项）与 `tests/unit/fisheye-calib.test.mjs`（2 项）；新浏览器 E2E `tests/browser/projections-v11.test.mjs`（Panini/Stereographic GPU 8×8 像素对照、取景模式/单眼切换/小地图、4 种鱼眼光学模型 GPU 对照、左右眼独立校准、半自动圆域分析、5 套一键预设与全局默认、进度条预览与 8K 降级保护）。完整量化对比见 `PROGRESS.md` 阶段 10（桌面模拟 932×430 / 430×932 / 393×852 / 852×393 DPR 3，非真机 iPhone）。
 - 不支持 HLS/DASH/MSE 分片网络源、转码导出、AI 追踪/运镜、NAS、字幕；不做头显/WebXR 双目渲染或 Panini 专有格式。
 - 自动化无头软件 WebGL 的约 15 fps 只用于验证自动降档路径，不代表任何真机性能。

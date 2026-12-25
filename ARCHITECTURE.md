@@ -25,11 +25,12 @@
 ### 射线与相机
 
 - 世界坐标/相机基：**+X 向右，+Y 向上，前方是 -Z**。屏幕 NDC 的 +Y 向上，`vNdc` 是 `[-1,1]²` 的插值坐标。
-- 标准直线透视的视空间射线（`js/camera.js: getLocalViewRay`，`fragment.glsl: worldRay`）：
-  - `tanH = tan(hFov / 2)`，`tanV = tanH / aspect`
-  - `dir = normalize(vec3(ndc.x * tanH, ndc.y * tanV, -1))`
-  - `vFov = 2 * atan(tanH / aspect)`，`aspect = Canvas 实际像素宽 / 高`，不是源视频宽高比。
-- 低畸变“柱面”模式使用 `vec3(sin(ndc.x * hFov/2), ndc.y * (hFov/2) / aspect, -cos(ndc.x * hFov/2))` 再归一化；水平角和垂直角使用同一个线性半视角尺度，因此中心附近同角尺寸物体等宽等高（不再出现 `tan(h)/h` 的横向拉宽）。CPU `getLocalViewRay` 与 GLSL `worldRay` 使用同一公式。
+- 渲染管线严格拆分为：`屏幕 NDC → 输出观看投影逆变换（inverseOutputProjection）→ 相机姿态旋转（rotateView）→ 输入镜头投影（projectToEye）→ 单眼校准 → 源视频采样`，输入镜头模型与输出观看投影完全独立。
+- 标准直线透视（`rectilinear`，FOV 上限 130°）：`tanH = tan(hFov / 2)`，`tanV = tanH / aspect`，`dir = normalize(vec3(ndc.x * tanH, ndc.y * tanV, -1))`，`vFov = 2 * atan(tanH / aspect)`。
+- 通用 Panini（`panini`，FOV 40–165°，参数 `paniniD ∈ [0, 2]` 默认 1.0、`paniniSqueeze ∈ [0, 1]` 默认 0.0）：标准 Sharpless/Postle 逆映射 `uEdge = (d+1)sin(h)/(d+cos(h))`，`k = (ndc.x * uEdge)/(d+1)`，`Δ = 1 + k²(1 - d²)`（`Δ < 0` 输出背景避免奇点/折叠），`cosLon = (-k²d + √Δ)/(k²+1)`，`sinLon = k(d + cosLon)`，`S = (d+1)/(d+cosLon)`，`vScale = S*(1-squeeze)+squeeze`，`dir = normalize(sinLon, (ndc.y*uEdge/aspect)/vScale, -cosLon)`。`d=0` 退化为精确直线透视；`d=1` 时水平轴全宽 1:1 共形（各向异性 1.000）且所有竖直线保持笔直；`vFov = 2 * atan(uEdge / aspect)`。
+- 立体投影（`stereographic`，FOV 40–165°）：标准球面共形立体逆映射 `p = ndc.x * tan(h/2)`，`q = ndc.y * tan(h/2)/aspect`，`s² = p²+q²`，`dir = (2p, 2q, -(1-s²))/(1+s²)`，`vFov = 4 * atan(tan(h/2)/aspect)`。全画面（中心、边缘、四角）保持局部共形（各向异性 1.000），局部线性缩放按 `sec²(θ/2)` 温和外扩，明确区分局部形状保持与边缘面积放大。
+- 低畸变“柱面”模式（`cylindrical`，FOV 40–165°）：`vec3(sin(ndc.x * hFov/2), ndc.y * (hFov/2) / aspect, -cos(ndc.x * hFov/2))` 再归一化，`vFov = 2 * atan((hFov/2)/aspect)`。
+- 实验性混合投影评估结论：由于通用 Panini 已通过 `d∈[0,2]` 与 `paniniSqueeze∈[0,1]` 连续覆盖直线透视到广角压缩且 `d=1` 水平轴已达 1.000 共形，而立体投影已达全画面 1.000 共形，额外的径向分段混合反而引入过渡区各向异性拐点，未见实测优势，因此按要求不强行加入正式版本。
 - 旋转矩阵（列向量，先 roll、再 pitch、再 yaw）是 **`R = Ry(-yaw) * Rx(pitch) * Rz(roll)`**。`+yaw` 看向右（+X），`+pitch` 看向上（+Y）。正 roll 下，局部 up 向 -X 方向倾斜，按 Rz 数学方向定义；UI 只写“画面旋转”。相机射线 = `R * localRay`。`fragment.glsl: rotateView` 与 `js/camera.js: rotateViewDirection` 用同一展开式，单元测试逐一验算。
 - 相机姿态在状态里是目标值；手势/按键/滚轮更新目标，`js/main.js` 用约 45 ms 指数插值更新 `smooth`（约 `1 - exp(-dt/0.045)`），每帧只在需要时请求 rAF 重绘；暂停时也会平滑至目标并重绘。双击/复位按钮用立即值。
 
@@ -38,10 +39,15 @@
 - `VR180`：`lon = atan2(d.x, -d.z)`，`lat = atan2(d.y, hypot(d.x,d.z))`；有效判断 `|lon| <= π/2` 且 `|lat| <= π/2`（留浮点容差）。眼内 `u = 0.5 + lon/π`，`v = 0.5 - lat/π`。超出有效半球直接输出背景色，绝不回绕或采另一眼。
 - `VR360`：`u = 0.5 + lon/(2π)` 后包绕到 `[0,1)`，`v = 0.5 - lat/π`；在眼矩形内处理 U 接缝，不跨眼。选中单眼的宽度为整数 texel 时（常见偶数宽 SBS/整宽 Mono），`sampleEyeTexture` 把接缝两侧的首/末列作为相邻 texel 做水平双线性混合（每 tap 落在 texel 中心，V 仍保持该眼内半 texel 的 clamp），不会在首尾列之间硬切；只有非整数单眼切分宽度等退化情况回退 clamp 采样。高对比接缝样本 `vr360-seam.mp4` 的像素回归为此提供证据。
 - `Flat`：将世界射线与 `z = -1` 的虚拟平面求交，平面固定以 90° 水平视角为参照（`refTanH = 1`、`refTanV = 1/aspect`），再在给定显示宽高比内按该眼图像像素宽高比 contain 缩放；相机 FOV 只缩放射线，所以缩窄 FOV 会真正放大画面。不符合源开口方向的屏幕区域（上下或左右留黑）输出背景，因此不拉伸画面。CPU `projection.js` 与 GLSL `projectToEye` 同步。
-- `Fisheye`（等距鱼眼）：`θ = acos(clamp(-d.z,-1,1))`；有效半径 `radial = clamp(θ / (lensFov/2), 0, 1)`；`θ > lensFov/2` 无效；`θ < 1e-5` 时直接使用镜头圆心（中心奇点）。方向映射用 `d.xy / sinθ` 与单眼像素宽高比修正：
+- `Fisheye`（鱼眼输入镜头模型）：`θ = acos(clamp(-d.z,-1,1))`；支持 4 种光学模型（`uLensExtra.x`）：
+  - `equidistant`（0，等距）：`r(θ) = θ / α`
+  - `equisolid`（1，等立体角）：`r(θ) = sin(θ/2) / sin(α/2)`
+  - `stereographic`（2，立体鱼眼）：`r(θ) = tan(θ/2) / tan(min(α, 0.95π)/2)`
+  - `orthographic`（3，正交鱼眼，物理限制 `α ≤ π/2`）：`r(θ) = sin(θ) / sin(min(α, π/2))`
+  - 新增有效裁剪范围 `lensCrop ∈ [0.2, 1.0]`（`uLensExtra.y`），`r(θ) > lensCrop` 直接裁为背景；支持左右眼独立校准槽 `eyeCalib`（切换左右眼自动保存/恢复每眼的镜头与偏移参数）及按需执行的低分辨率黑边圆域分析（`js/calibration.js`，最多采样 240px 宽帧，不进入渲染热路径，明确提示黑边不能单独证明光学模型）。
   - `eyeU = cx + 0.5 * lensRadius * radial * (d.x/sinθ) / eyeAspect`
   - `eyeV = cy - 0.5 * lensRadius * radial * (d.y/sinθ)`
-  - `lensRadius` 以“半眼高”为单位（0.2–1.5），圆心 X/Y 为眼内归一化坐标。有效圆外的源像素不在映射像域中，映射超出眼边界后由校准后的有效性检查丢弃为背景。
+  - `lensRadius` 以“半眼高”为单位（0.2–1.5），圆心 X/Y 为眼内归一化坐标。
 - 图像校准（在眼内坐标上、布局映射前）：在眼像素宽高比空间绕眼中心旋转 `imageRotation`，再令 `u -= offsetX`、`v += offsetY`（显示上向右/向上为正）。VR360 随后包绕 U；其余投影检查 `[0,1]²`；不合法即背景。镜头圆心、半径与这些校准值分开。
 - 布局（`getEyeRect` 与 GLSL `eyeRect` 相同）以源 UV 左上为原点：
   - Mono：全图；SBS LR：左眼左半、右眼右半；SBS RL：左眼右半、右眼左半；
@@ -108,12 +114,14 @@
 
 - `js/detector.js` 结合文件名规范化 token/正则、MP4 内嵌空间元数据（`spatial`）与 `videoWidth/videoHeight` 比例给出建议。支持 `VR180/VR360/SBS/LR/RL/TB/OU/BT/Mono/FISHEYE/180/360/MKX`（MKX 作为鱼眼镜头线索）、单眼线索（`lefteyeonly`/`righteyeonly`/`单眼` → `mono`）、8K（只记作分辨率线索，不单独决定投影），中文“左右/右左/上下/下上/单目/单眼/鱼眼”，以及 `SIDE BY SIDE`、`OVER UNDER`。
 - 2:1 无关键字且无内嵌空间元数据时：建议 VR180 SBS LR，置信度 `uncertain`，明确提示“可能是 VR180 SBS，也可能是 VR360 单目”，列出备选；1:1 / 4:1 / 1:2 等弱线索分别给建议与替代，1:1 不武断。名称 token 冲突（例如 SBS 与 TB、VR180 与 VR360）标记 conflict，返回可手动修改的保守建议。`SBS + RL` 解析为 RL 而不是误判冲突（只有 SBS 中性时视为 LR）。文件名或内嵌空间元数据提供明确投影与布局时为 `strong`（含 `st3d`/`sv3d` 的非 2:1 变形编码如 1920×1440 SBS 仍可信）；单边线索/不确定为 `likely/uncertain`；仅文件名与比例不一致会降为 `uncertain`。
-- `js/mp4probe.js` 稀疏读取顶层 box 头，`mdat` 直接跳过，仅把 `moov`（≤64 MiB 上限）读入内存，遍历 `trak/mdia/minf/stbl` 的 `mdhd`、`stts`、`stsd` 提取首个视频采样条目编码、平均 fps，并解析 `st3d`（mono/TB/SBS）、`sv3d`（`equi` 边界区分 VR180/VR360、`ytmp`/`mshp`）及 `trak` 下的 `GSpherical` UUID XMP 空间元数据；开片阶段与身份采样/metadata 并行并设 400 ms 上限避免阻塞启动，不从 `mdat` 读媒体，不参与逐帧渲染路径。
+- `js/mp4probe.js` 稀疏读取顶层 box 头，`mdat` 直接跳过，仅把 `moov`（≤64 MiB 上限）读入内存，解析首个视频轨编码、fps、`st3d`（0=mono、1=TB、2=SBS-LR；mode 3 标为 `customStereo` 不强判左右切眼）、`sv3d`（`equi` 边界区分 VR180/VR360、`mshp`/`ytmp` 标为未实现网格并降级不确定）及 `GSpherical` UUID XMP（严格校验 `CroppedAreaImageWidthPixels` 存在且 `0 < croppedW ≤ fullW` 才判定半球）。每次开片只创建一个探测任务：400 ms 内返回则直接参与首帧格式判断；超时后先正常播放，待同一代次结果返回后仅刷新建议/置信度与一键应用提示，不强行中断播放。
+- 记录格式来源显式保存在 `record.formatSource`（`'auto'|'manual'`，兼容旧版 `manual` 布尔位）：旧记录若为 `auto` 且新版有高可信建议（如内嵌元数据），开片自动升级投影/布局/眼别，同时保留进度、静音与视角；若为 `manual` 则严格保留用户配置；保存时按显式操作记录 `formatManual`，不再凭“当前值不等于建议”反推手动状态。
+- 取景策略、一键预设与进度条预览：新增完整场景/智能适配/沉浸全屏取景模式、`computeViewportCoverage` 单眼视区小地图与实时 H/V FOV 读数、5 套一键观影预设（支持撤销与 `localStorage` 本地新片全局默认）；进度条拖动新增时间浮窗与 ≤4K 按需单解码器 250ms 合并缩略图（>10 MP 如 6K/8K 或低内存自动降级纯时间预览）、松手优先主视频定位及 260ms 定位提示 / 4.5s 超时自动恢复。
 
 ## PWA 与静态部署
 
 - `manifest.webmanifest`：`name/short_name`、`start_url: "./"`、`scope: "./"`、`display: "standalone"`、`orientation: "any"`、主题/背景色、192/512 any 图标和 512 maskable 图标都相对 `/vr-player/`。`index.html` 链接相对 manifest、apple-touch-icon；`apple-mobile-web-app-*`、`theme-color`、`viewport-fit=cover` 配齐；`.nojekyll` 存在。
-- `sw.js` 是 classic Service Worker（不是 module）。`CACHE_VERSION=1.0.6`（与 `js/config.js` 的 `APP_VERSION` 一致），缓存名 `vrflow-static-1.0.6`，`ASSET_PATHS` 显式列全静态 app shell（HTML/CSS/全部 JS/GLSL/manifest/图标；不含测试文件、`.md`、`.nojekyll`、任何媒体）。install 使用带 `cache:'reload'` 的请求 `cache.addAll` 后 `skipWaiting`；activate 删除其他 `vrflow-static-*` 旧缓存后 `clients.claim`。
+- `sw.js` 是 classic Service Worker（不是 module）。`CACHE_VERSION=1.1.0`（与 `js/config.js` 的 `APP_VERSION` 一致），缓存名 `vrflow-static-1.1.0`，`ASSET_PATHS` 显式列全静态 app shell（HTML/CSS/全部 JS 含 `js/calibration.js`/GLSL/manifest/图标；不含测试文件、`.md`、`.nojekyll`、任何媒体）。install 使用带 `cache:'reload'` 的请求 `cache.addAll` 后 `skipWaiting`；activate 删除其他 `vrflow-static-*` 旧缓存后 `clients.claim`。
 - fetch 仅处理同源、`GET`、在本 scope 内、无 `Range` 的请求：navigate 返回缓存的 `index.html`（离线回退）；其余仅当 pathname 在 `ASSET_PATHS` 中才缓存优先回源。未列出的媒体等请求直接放行、不拦截不缓存。浏览器测试在 `/vr-player/` 子路径下验证了 SW scope/缓存（从 sw.js 读取当前版本并模拟下一版本）的旧缓存清理、离线 reload、离线选择视频并真实出像素、全程仅同源静态请求与 `blob:` 本地媒体，不含外站请求或 POST。
 - GitHub Pages 的部署用户需手动确认可见性/启用；本仓库没有自动开启 Pages，也未更改仓库设置。
 

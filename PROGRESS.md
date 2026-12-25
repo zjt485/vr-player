@@ -189,6 +189,29 @@
 - **未验证/剩余限制**：仍无 iPhone 15 Pro 及以上 Safari/主屏幕真机结论；8K HEVC 实播数据来自本机 Windows RTX 3060 桌面 Chrome，不可外推为 iPhone 发热/掉帧表现；对于完全无文件名线索且无内嵌空间元数据的 2:1 影片（如 `MaryOculus.webm` Half-SBS 360°、剥离关键词的 `eagle-360.mp4`），仍需用户在设置中手动确认/切换。
 - **下一步**：在真实 iPhone Safari 与主屏幕独立模式下按 TESTING.md 补测真机播放、8K 性能与安全区。
 
+## 阶段 10 · 1.1.0 全面升级（第六轮修复、核心投影重构、取景/鱼眼/预设/进度条与实帧量化对比）
+
+- **阶段一 · 第六轮评审修复（`b4f79f2`）**：显式持久化 `record.formatSource`（`auto`/`manual`），旧版 `auto` 记录在面对更可靠的新版建议时自动升级投影/布局/眼别且完整保留进度、静音与视角，手动记录不被覆盖，保存不再用“不同于建议”反推手动；每次开片仅创建 1 次 `probeMp4` 任务，超过 400 ms 时先放行播放，结果返回后按 generation 刷新建议/置信度与一键应用提示而不中途强切；`st3d mode 3` 标为 `customStereo`、`mshp`/`ytmp` 标为 `unsupportedMesh` 降级不确定、`GSpherical` 缺失 `CroppedAreaImageWidthPixels` 不再误判 VR180、文件名与内嵌元数据冲突标记 `conflict` 并降级不确定。`VRFlow-review-6.test.mjs` **9/9 通过**（修复前 2/8）。
+- **阶段二 · 核心投影重构（`b7f7613`）**：将 CPU（`js/camera.js`、`js/projection.js`）与 GPU（`js/shaders/fragment.glsl`、`js/renderer.js`）统一拆分为 `屏幕坐标 → 输出投影逆变换 → 相机旋转 → 输入镜头投影 → 单眼校准 → 源采样`。保留 Rectilinear（上限 130°）、Cylindrical（上限 165°）、Raw，新增独立 **General Panini**（可调 `paniniD∈[0,2]`、`paniniSqueeze∈[0,1]`，上限 165°，处理 `d>1` 有效域无奇点/折叠）与 **Stereographic**（全画面局部共形，上限 165°）。评估实验性混合投影后，因 Panini `d∈[0,2]` 与 Stereographic 已分别实现水平全宽与全画面 1.000 共形，分段混合引入过渡区各向异性拐点且无实测优势，按要求不强行加入正式版。
+- **阶段三 · 取景策略与视区工具（`18fb2f5`）**：新增完整场景 / 智能适配 / 沉浸全屏 3 种取景策略、一键查看完整单眼（可撤销）、快速切比例、顶部实时 `H/V FOV` 读数、源/单眼/输出/可用舞台几何摘要与可开关单眼视区小地图（纯 CPU `computeViewportCoverage` 映射轮廓，无逐帧像素读回）。
+- **阶段四 · 鱼眼光学模型与校准（`ec88d09`）**：新增 4 种鱼眼输入镜头模型（Equidistant、Equisolid Angle、Stereographic、Orthographic）及 `lensCrop` 有效裁剪范围，4 种模型全部通过 GPU/CPU 像素对照；支持左右眼独立校准与一键复制到另一眼；新增按需低分辨率黑边圆域估计（`js/calibration.js`，最多采样 240px 宽，输出置信度、预览与撤销，明确提示黑边不能单独证明镜头光学模型）。
+- **阶段五 & 六 · 一键观影预设与进度条预览（`7aa0113`）**：新增 5 套一键观影预设（标准电影 Panini 120° 16:9、人物自然 Stereographic 110° 4:3、广角观影 Panini 145° 16:9、完整场景 Cylindrical 160° 1:1、原始对照），支持播放中即时切换、撤销、逐片记忆与设为本地新片全局默认（`localStorage`），保留既有 `#cinemaPreset` 兼容测试。保留 1.0.5 单次主视频定位拖动逻辑，新增进度条浮窗时间预览、≤4K 按需单解码器 250ms 合并缩略图（>10MP 如 6K/8K 或低内存自动降级纯时间预览）、松手优先主视频定位、260ms 定位状态提示与 4.5s 解码超时自动重试。
+- **阶段七 · 真实画面对比与量化指标**（Windows 11 + 桌面模拟移动 Chrome DPR 3：`932×430`、`430×932`、`393×852`、`852×393`，非 iPhone 真机；素材含 8K HEVC `metro-10s-709.mp4`、真人 `video_180.mp4`、`eagle-360.mp4`、`video_180_lefteyeonly.mp4` 及仓库合成校准网格，全部同帧与 1.0.6 基线 PNG 哈希不同）：
+  - **A 类（同水平视场角 120°、同 16:9 比例对比畸变）**：
+    - `Rectilinear 120°`：中心 1.000 → 50% 半宽 **1.323** → 75% **1.639** → 90% **1.852**（面积放大 **6.35×**），四角 1.740（5.27×）。
+    - `Panini 120° (d=1.0, sq=0)`：中心→50%→75%→90% 水平轴全线 **1.000**（面积仅 **1.61×**，较 Rectilinear 降低 75%），所有竖直线保持笔直；四角 1.159（启用 `sq=0.35` 进一步降至 **1.103**）。代价：水平线在上下边缘轻微弯曲。
+    - `Stereographic 120°`：中心、50%、75%、90% 与四角全画面 **1.000**（零局部人物脸部/身体拉伸），面积放大 1.61×（四角 1.50×）。代价：边缘竖直线略微内弯。
+    - `Cylindrical 120°`：水平轴 1.000（面积 1.00×），四角 1.061；代价：水平线弯曲较明显，适合超广角全景。
+  - **B 类（同中心主体大小 = Rectilinear 90° 的中心角倍率 32.23°/单位，对比可见范围）**：
+    - `Rectilinear 90°`：H 90.0° / V 58.7°，源覆盖率 **18.8%**，90% 边缘拉伸 **1.345×**（面积 2.44×）。
+    - `Panini 106.3° (d=1)`：H **106.3°** / V 58.7°，源覆盖率 **23.4%**（**+24.5%** 可见面积），90% 边缘拉伸 **1.000×**（面积 1.45×）。
+    - `Stereographic 106.3°`：H **106.3°** / V **62.8°**，源覆盖率 **23.4%**，全画面拉伸 **1.000×**。
+    - `Cylindrical 114.6°`：H **114.6°** / V 58.7°，源覆盖率 **25.0%**（**+33%**）。
+  - **桌面 Chrome 实播与定位耗时（932×430 DPR 3，Panini 120° 标准电影预设）**：
+    - `video_180.mp4`（1920×1440 H.264）：30.0 fps，上传 CPU EMA 0.42 ms，着色器 CPU EMA 0.03 ms，缩略图启用，松手到目标帧上传 **152 ms**，GPU 耗时：不可用（未接入 GPU 计时）。
+    - `metro-10s-709.mp4`（8192×4096 8K HEVC）：30.0 fps，上传 CPU EMA 0.45 ms，着色器 CPU EMA 0.08 ms，自动降级纯时间预览（`canThumb=false`），松手到目标帧上传 **195 ms**。
+- **未验证/剩余限制**：仍无 iPhone 真机 Safari / 主屏幕独立模式实测；MP4 `mshp`/`ytmp` 非线性网格坐标解析留待后续小版本（当前明确标不确定并提示手动回退鱼眼/原始对照）；本轮按要求暂不部署 GitHub Pages，仅推送 `main` 等待下一轮独立评审。
+
 ## 验证结果摘要
 
 | 命令 | 实测结果 | 环境/备注 |
@@ -198,8 +221,9 @@
 | `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs VRFlow-review-3.test.mjs VRFlow-review-4.test.mjs` | 24 通过，0 失败 | 第一至四轮 A–W 回归；旧断言未删减/放宽 |
 | `node --test VRFlow-review-2.test.mjs` | 5 通过，0 失败 | 第二轮审查 I–M 回归；修复前基线 0/5 |
 | `node --test VRFlow-review.test.mjs` | 9 通过，0 失败 | 审查报告 A–H/D2 回归；修复前基线 0/9 |
-| `npm run test:unit` | 53 通过，0 失败 | Node；纯 CPU/数学/探测/MP4 空间元数据/记录/策略（原 48 + 新增 5） |
-| `npm test` / `test:browser` | 53 单测 + 55 浏览器用例通过，0 失败 | Windows 11 Chrome；测试服务器 `/vr-player/`（含 `touch-review5` 2 项与 `playback-audit` 6 项） |
+| `npm run test:unit` | 63 通过，0 失败 | Node；纯 CPU/数学/Panini/Stereographic/4 鱼眼模型/校准/探测/记录/策略 |
+| `npm test` / `test:browser` | 63 单测 + 56 浏览器用例通过，0 失败 | Windows 11 Chrome；测试服务器 `/vr-player/`（含 `projections-v11` 新增 E2E） |
+| `node --test VRFlow-review-6.test.mjs` | 9 通过，0 失败 | 第六轮独立评审回归；修复前基线 2/8 |
 | Edge 159 核心子集 | 3 通过，0 失败（阶段 6 曾重跑；阶段 7、8 未重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
 | `npm run test:fixtures` | 已有合成视频时跳过编码；`--force` 可重生成 | FFmpeg libx264/aac；样本非用户媒体 |
 | 人工/独立复核 | 第四轮 T–W 已按上文修复并回归；关闭 IndexedDB 连接/长错误/seek 拒绝/首帧停滞/页面隐藏为测试注入或模拟，无伪造真机结论 | 尚未真机 |
