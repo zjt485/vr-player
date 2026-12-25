@@ -82,7 +82,7 @@ test('Save eligibility: switching files or hiding while a record is pending pres
     });
     // The older record lookup resolves only now — it must not make the newer
     // (already switched) file eligible, nor rewrite the old record.
-    await page.evaluate(() => window.__releaseRead());
+    await page.evaluate(() => { window.__blockedRead = false; window.__releaseRead(); window.__releaseRead = null; });
     await page.waitForTimeout(350);
     const afterSwitch = await page.evaluate(async () => {
       const records = await window.__vrflowTest.listRecords();
