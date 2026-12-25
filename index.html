@@ -415,6 +415,16 @@
     </div>
   </dialog>
 
+  <dialog id="recordIssueDialog" class="confirm-dialog record-issue-dialog" aria-labelledby="recordIssueTitle" aria-describedby="recordIssueMessage">
+    <h2 id="recordIssueTitle">无法读取本地播放记录</h2>
+    <p id="recordIssueMessage">浏览器暂时无法读取上次的播放进度和设置。为避免覆盖原记录，当前保持静音并暂不保存。</p>
+    <div class="confirm-actions record-issue-actions">
+      <button id="recordIssueRetryBtn" class="primary-button" type="button">重试读取</button>
+      <button id="recordIssueContinueBtn" class="secondary-button" type="button">静音从头播放</button>
+      <button id="recordIssueHomeBtn" class="quiet-button" type="button">返回首页（保留原记录）</button>
+    </div>
+  </dialog>
+
   <noscript>
     <div class="noscript-message">VRFlow 需要启用 JavaScript 才能在本地解码和投影视频。</div>
   </noscript>

@@ -252,7 +252,9 @@ export class LocalStore {
       return sanitizeRecord(record);
     } catch (error) {
       this.lastError = error;
-      return null;
+      // A failed read is not the same as "this file has no record". Callers
+      // must be able to keep the old record and the mute-safe startup state.
+      throw error;
     }
   }
 

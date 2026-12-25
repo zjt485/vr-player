@@ -65,7 +65,8 @@ const ELEMENT_IDS = [
   'abStatus', 'setABtn', 'setBBtn', 'clearABBtn', 'abLoopToggle', 'storageState',
   'clearDataBtn', 'debugPanel', 'closeDebugBtn', 'debugMetrics', 'playerToast',
   'video', 'fileInput', 'confirmDialog', 'confirmTitle', 'confirmMessage',
-  'confirmCancelBtn', 'confirmAcceptBtn',
+  'confirmCancelBtn', 'confirmAcceptBtn', 'recordIssueDialog', 'recordIssueTitle',
+  'recordIssueMessage', 'recordIssueRetryBtn', 'recordIssueContinueBtn', 'recordIssueHomeBtn',
 ];
 
 // The muted pre-roll only preserves the autoplay permission granted by the
@@ -73,6 +74,10 @@ const ELEMENT_IDS = [
 // and stopped before the real start position is applied.
 const PREPLAY_LIMIT_MS = 350;
 const SEEK_SETTLE_TIMEOUT_MS = 2000;
+const SEEK_POSITION_TOLERANCE = 0.25;
+// A decoded first picture can be slow on large files or a busy device. Only
+// after this bounded wait do we turn the silent wait into a clickable retry.
+const FIRST_FRAME_STALL_MS = 1800;
 
 function formatTime(seconds) {
   const value = Number(seconds);
@@ -165,6 +170,10 @@ class VrFlowApp {
     this.preplayTimer = null;
     this.autoplayBlocked = false;
     this.formalStartPending = false;
+    this.firstFrameStalled = false;
+    this.firstFrameStallTimer = null;
+    this.userPausedBeforeStart = false;
+    this.recordIssue = null;
     this.hideTimer = null;
     this.smoothingRaf = null;
     this.layoutRaf = null;
@@ -187,6 +196,7 @@ class VrFlowApp {
       updatedAt: 0,
     };
     this.statsPrev = null;
+    this.videoFrameDeliveries = 0;
     this.store = new LocalStore();
     this.storeAvailable = this.store.available;
     this.storageFailed = false;
@@ -197,6 +207,7 @@ class VrFlowApp {
     this.rendererFatalError = null;
     this.wakeLock = null;
     this.wakeLockRequestPending = false;
+    this.wakeLockPending = new Set();
     this.lastLockedHintAt = 0;
     this.pendingFormatFocus = false;
     this.sourceIsPlayingBeforeHidden = false;
@@ -415,6 +426,15 @@ class VrFlowApp {
         resolver(false);
       }
     });
+    d.recordIssueRetryBtn.addEventListener('click', () => this.retryRecordIssue());
+    d.recordIssueContinueBtn.addEventListener('click', () => this.continueRecordIssue());
+    d.recordIssueHomeBtn.addEventListener('click', () => this.goHome({ save: false }));
+    d.recordIssueDialog.addEventListener('cancel', (event) => {
+      // An unresolved record state must stay explicit: the user picks retry,
+      // silent restart, or goes home instead of dismissing into an ambiguous
+      // paused/playing state.
+      event.preventDefault();
+    });
 
     d.viewport.addEventListener('pointerdown', () => {
       if (document.activeElement !== d.viewport) d.viewport.focus({ preventScroll: true });
@@ -453,7 +473,7 @@ class VrFlowApp {
     this.media.addEventListener('playrejected', (event) => {
       if (!this.isCurrentEvent(event)) return;
       this.autoplayBlocked = true;
-      this.formalStartPending = false;
+      this.firstFrameStalled = false;
       this.needsPlayGesture = true;
       this.updatePlaybackUi();
     });
@@ -653,7 +673,7 @@ class VrFlowApp {
     this.syncControls();
     this.updateDetectionUi();
     this.media?.setLoop(this.state.loop);
-    this.media?.setMuted(this.state.muted);
+    this.media?.setMuted(this.loading || this.formalStartPending ? true : this.state.muted);
     this.media?.setPlaybackRate(this.state.playbackRate);
     if (aspectChanged) this.layoutCanvas();
     else if (this.pipelineReady && this.scheduler?.running) this.scheduler.requestRender();
@@ -1087,6 +1107,10 @@ class VrFlowApp {
     this.buffering = false;
     this.needsPlayGesture = false;
     this.formalStartPending = false;
+    this.firstFrameStalled = false;
+    this.userPausedBeforeStart = false;
+    this.clearFirstFrameStallTimer();
+    this.closeRecordIssue();
     this.clearPreplayTimer();
     try { this.media?.pause(); } catch { /* not ready */ }
     // The pause event is filtered once errorActive is set, so a fatal render
@@ -1132,12 +1156,17 @@ class VrFlowApp {
   }
 
   handlePlayPrompt() {
-    if (!this.playerActive || this.errorActive) return;
+    if (!this.playerActive || this.errorActive || this.recordIssue) return;
+    if (this.firstFrameStalled && this.formalStartPending) {
+      this.retryFirstFrame();
+      return;
+    }
     if (this.dom.video.ended && !(this.state.abEnabled && this.state.abB)) {
       this.media.seek(0);
     }
     // Retry directly from the click. The browser grants a fresh gesture to
     // this play() call even when the first automatic attempt was rejected.
+    this.userPausedBeforeStart = false;
     this.media.play();
   }
 
@@ -1149,6 +1178,8 @@ class VrFlowApp {
     if (this.playerActive) this.saveRecordNow('switch');
     this.clearSaveTimer();
     this.clearPreplayTimer();
+    this.clearFirstFrameStallTimer();
+    this.closeRecordIssue();
     // A new opening starts a fresh eligibility epoch. Any late continuation
     // from an older generation can no longer make this file's temporary
     // (muted, initial-view) state eligible for saving.
@@ -1156,6 +1187,8 @@ class VrFlowApp {
     this.saveReadyGeneration = 0;
     this.autoplayBlocked = false;
     this.formalStartPending = false;
+    this.firstFrameStalled = false;
+    this.userPausedBeforeStart = false;
     this.autosaveSuppressed = false;
     this.stopPipeline();
     if (this.smoothingRaf !== null) {
@@ -1230,9 +1263,6 @@ class VrFlowApp {
       const [identity] = await Promise.all([identityPromise, metadataPromise]);
       if (generation !== this.currentGeneration || !this.playerActive) return;
       this.currentIdentity = identity;
-      let record = null;
-      try { record = await this.store.getRecord(identity.id); } catch { record = null; }
-      if (generation !== this.currentGeneration || !this.playerActive) return;
 
       const width = this.dom.video.videoWidth;
       const height = this.dom.video.videoHeight;
@@ -1248,104 +1278,23 @@ class VrFlowApp {
         return;
       }
       this.detection = detectFormat({ name: file.name, width, height });
-      this.currentRecord = record;
-      if (record) {
-        this.state = sanitizeConfig(record.config);
-      } else {
-        this.state = sanitizeConfig({
-          ...DEFAULT_STATE,
-          projection: this.detection.projection,
-          layout: this.detection.layout,
-          eye: this.detection.eye || 'left',
-        });
+      // `null` is a successful "no record" lookup; a thrown read error is a
+      // separate state that must preserve the old record and the unknown mute
+      // preference. Completely unavailable IndexedDB keeps its previous
+      // no-storage playback path instead of blocking playback.
+      let record = null;
+      let recordReadError = null;
+      if (this.storeAvailable && this.store.available) {
+        try { record = await this.store.getRecord(identity.id); }
+        catch (error) { recordReadError = error; }
+        if (generation !== this.currentGeneration || !this.playerActive) return;
       }
-      this.snapSmoothToState();
-      this.dom.speedSelect.value = String(this.state.playbackRate);
-      this.syncControls();
-      this.updateDetectionUi();
-      this.updateDurationUi();
-
-      // Formal playback always starts at a definite position: the validated
-      // saved position, or exactly 0 for a new / completed / missing record.
-      // Stop the bounded muted pre-roll and settle the seek first; nothing is
-      // uploaded or unmuted until that position is final.
-      let startAt = 0;
-      if (record) {
-        const saved = Number(record.position);
-        if (Number.isFinite(saved) && saved > 0.25) {
-          const duration = this.media.duration;
-          startAt = duration > 0 ? Math.min(saved, Math.max(0, duration - 0.5)) : saved;
-        }
-      }
-      await this.positionAtStart(generation, startAt);
-      if (generation !== this.currentGeneration || !this.playerActive) return;
-
-      // Restore playback options and sound only after the position is final.
-      this.media.setPlaybackRate(this.state.playbackRate);
-      this.media.setLoop(this.state.loop);
-      this.media.setMuted(this.state.muted);
-      // The old record has been read, validated and applied, and the opening
-      // position is final. Until here every save path must be a no-op.
-      this.saveReady = true;
-      this.saveReadyGeneration = generation;
-      this.formalStartPending = true;
-      if (!this.autoplayBlocked && this.needsPlayGesture) {
-        // "ended" may have fired during the bounded muted pre-roll, not from
-        // a user-visible finish. The explicit restart above resets that state.
-        this.needsPlayGesture = false;
-      }
-
-      const rendererReady = await this.ensureRendererReady();
-      if (generation !== this.currentGeneration || !this.playerActive) return;
-      if (!rendererReady || !this.renderer) {
-        this.failPlayback(
-          '无法启动画面渲染',
-          '此浏览器或设备没有可用的 WebGL2 画面渲染。请更新 Safari / Chrome，或在支持 WebGL2 的设备上打开。',
-          `渲染错误：${readableError(this.rendererFatalError)}`,
-          'renderer',
-        );
+      this.applyLoadedRecord(record);
+      if (recordReadError) {
+        this.showRecordIssue({ kind: 'read', generation, fromResume, error: recordReadError });
         return;
       }
-      if (this.renderer.contextLost) {
-        // A context loss can happen between files. Do not call sourceFits (its
-        // max texture size is temporarily 0) and do not report a bogus limit:
-        // wait for handleContextRestored to set the texture size and restart.
-        this.renderer.setSourceSize(width, height);
-        this.pipelineReady = true;
-        this.loading = false;
-        this.contextLostUi = true;
-        this.probeWithoutBlocking(file, generation);
-        this.updateBusyUi();
-        this.updatePlaybackUi();
-        return;
-      }
-      this.renderer.releaseSource();
-      const fits = this.renderer.setSourceSize(width, height);
-      this.layoutCanvas();
-      this.renderer.setSourceSize(width, height);
-      if (!fits) {
-        this.textureLimitError = true;
-        this.pipelineReady = false;
-        this.showTextureLimitError(width, height);
-        return;
-      }
-      this.renderer.setSourceSize(width, height);
-      this.pipelineReady = true;
-      this.probeWithoutBlocking(file, generation);
-      this.updateDurationUi();
-      this.updateDetectionUi();
-      if (this.dom.video.readyState >= 2) {
-        this.startPipeline();
-      }
-      this.startFormalPlaybackIfReady();
-      this.updatePlaybackUi();
-      if (record) {
-        this.showToast(fromResume
-          ? `已恢复上次播放 · ${formatTime(startAt)}`
-          : '已恢复上次进度与画面设置');
-      } else if (fromResume) {
-        this.showToast('所选文件与上次记录不匹配，已按新文件打开');
-      }
+      await this.startWithLoadedRecord(generation, record, { fromResume });
     } catch (error) {
       if (generation !== this.currentGeneration || !this.playerActive) return;
       if (error?.name === 'AbortError') return;
@@ -1360,6 +1309,267 @@ class VrFlowApp {
           'file',
         );
       }
+    }
+  }
+
+  applyLoadedRecord(record) {
+    this.currentRecord = record || null;
+    if (record) {
+      this.state = sanitizeConfig(record.config);
+    } else {
+      this.state = sanitizeConfig({
+        ...DEFAULT_STATE,
+        projection: this.detection.projection,
+        layout: this.detection.layout,
+        eye: this.detection.eye || 'left',
+      });
+    }
+    this.snapSmoothToState();
+    this.dom.speedSelect.value = String(this.state.playbackRate);
+    this.syncControls();
+    this.updateDetectionUi();
+    this.updateDurationUi();
+  }
+
+  startAtForRecord(record) {
+    let startAt = 0;
+    if (record) {
+      const saved = Number(record.position);
+      if (Number.isFinite(saved) && saved > 0.25) {
+        const duration = this.media.duration;
+        startAt = duration > 0 ? Math.min(saved, Math.max(0, duration - 0.5)) : saved;
+      }
+    }
+    return Math.max(0, startAt);
+  }
+
+  async startWithLoadedRecord(generation, record, {
+    fromResume = false, startAt = null, explicitRestart = false,
+  } = {}) {
+    if (generation !== this.currentGeneration || !this.playerActive) return false;
+    const target = startAt === null ? this.startAtForRecord(record) : Math.max(0, Number(startAt) || 0);
+    const outcome = await this.positionAtStart(generation, target);
+    if (generation !== this.currentGeneration || !this.playerActive) return false;
+    if (outcome !== 'ok') {
+      this.showRecordIssue({
+        kind: 'seek', generation, startAt: target, fromResume, explicitRestart, outcome,
+      });
+      return false;
+    }
+    this.closeRecordIssue();
+    await this.finishResumeStart(generation, { record, startAt: target, fromResume, explicitRestart });
+    return true;
+  }
+
+  async finishResumeStart(generation, {
+    record = null, startAt = 0, fromResume = false, explicitRestart = false,
+  } = {}) {
+    if (generation !== this.currentGeneration || !this.playerActive) return;
+    // Restoring options is safe now. Sound stays muted until the first frame at
+    // this confirmed position has actually been uploaded and rendered.
+    this.media.setPlaybackRate(this.state.playbackRate);
+    this.media.setLoop(this.state.loop);
+    this.saveReady = true;
+    this.saveReadyGeneration = generation;
+    this.formalStartPending = true;
+    this.firstFrameStalled = false;
+    this.userPausedBeforeStart = false;
+    this.clearFirstFrameStallTimer();
+    if (!this.autoplayBlocked && this.needsPlayGesture) {
+      // "ended" may have fired during the bounded muted pre-roll, not from
+      // a user-visible finish. The explicit restart above resets that state.
+      this.needsPlayGesture = false;
+    }
+
+    const rendererReady = await this.ensureRendererReady();
+    if (generation !== this.currentGeneration || !this.playerActive) return;
+    if (!rendererReady || !this.renderer) {
+      this.failPlayback(
+        '无法启动画面渲染',
+        '此浏览器或设备没有可用的 WebGL2 画面渲染。请更新 Safari / Chrome，或在支持 WebGL2 的设备上打开。',
+        `渲染错误：${readableError(this.rendererFatalError)}`,
+        'renderer',
+      );
+      return;
+    }
+    const width = this.sourceWidth;
+    const height = this.sourceHeight;
+    if (this.renderer.contextLost) {
+      // A context loss can happen between files. Do not call sourceFits (its
+      // max texture size is temporarily 0) and do not report a bogus limit:
+      // wait for handleContextRestored to set the texture size and restart.
+      this.renderer.setSourceSize(width, height);
+      this.pipelineReady = true;
+      this.loading = false;
+      this.contextLostUi = true;
+      this.probeWithoutBlocking(this.currentFile, generation);
+      this.updateBusyUi();
+      this.updatePlaybackUi();
+      return;
+    }
+    this.renderer.releaseSource();
+    const fits = this.renderer.setSourceSize(width, height);
+    this.layoutCanvas();
+    this.renderer.setSourceSize(width, height);
+    if (!fits) {
+      this.textureLimitError = true;
+      this.pipelineReady = false;
+      this.showTextureLimitError(width, height);
+      return;
+    }
+    this.renderer.setSourceSize(width, height);
+    this.pipelineReady = true;
+    this.probeWithoutBlocking(this.currentFile, generation);
+    this.updateDurationUi();
+    this.updateDetectionUi();
+    this.scheduleFirstFrameStallCheck(generation);
+
+    if (this.dom.video.readyState >= 2) {
+      this.startPipeline();
+    } else if (!this.autoplayBlocked && !this.needsPlayGesture) {
+      // Metadata is enough to ask the browser for the first frame. Playback
+      // starts muted; maybeFinishFormalStart() applies the saved mute choice
+      // only after that correct frame has been uploaded and rendered.
+      this.userPausedBeforeStart = false;
+      this.media.play();
+    }
+    this.updatePlaybackUi();
+    if (explicitRestart) {
+      this.showToast('已从头开始播放');
+    } else if (record) {
+      this.showToast(fromResume
+        ? `已恢复上次播放 · ${formatTime(startAt)}`
+        : '已恢复上次进度与画面设置');
+    } else if (fromResume) {
+      this.showToast('所选文件与上次记录不匹配，已按新文件打开');
+    }
+  }
+
+  showRecordIssue(issue) {
+    this.recordIssue = { ...issue, busy: false };
+    this.formalStartPending = false;
+    this.firstFrameStalled = false;
+    this.userPausedBeforeStart = false;
+    this.clearFirstFrameStallTimer();
+    this.media.pause();
+    this.media.setMuted(true);
+    if (issue.kind === 'read') {
+      // The saved mute choice is unknown. Continue safe by default and let
+      // the user explicitly opt into a silent restart from zero.
+      this.state.muted = true;
+      this.syncControls();
+    }
+    this.loading = true;
+    this.updateBusyUi();
+    this.updatePlaybackUi();
+    this.updateRecordIssueDialog();
+  }
+
+  updateRecordIssueDialog() {
+    const issue = this.recordIssue;
+    const d = this.dom;
+    if (!issue) {
+      if (d.recordIssueDialog?.open) d.recordIssueDialog.close();
+      return;
+    }
+    const read = issue.kind === 'read';
+    d.recordIssueTitle.textContent = read ? '无法读取本地播放记录' : '无法定位到上次播放位置';
+    if (read) {
+      d.recordIssueMessage.textContent = '浏览器暂时无法读取上次的播放进度和设置。'
+        + '为避免覆盖原记录，当前保持静音并暂不保存。你可以重试读取，或选择静音从头播放。';
+    } else {
+      const where = formatTime(issue.startAt);
+      d.recordIssueMessage.textContent = (issue.outcome === 'timeout'
+        ? `等待定位到 ${where} 超时，原记录已保留。`
+        : `浏览器未能定位到上次停下的 ${where}，原记录已保留。`)
+        + '当前保持静音并暂不保存；可以重试定位，或明确选择从头播放。';
+    }
+    d.recordIssueRetryBtn.textContent = read ? '重试读取' : '重试定位';
+    d.recordIssueContinueBtn.textContent = read ? '静音从头播放' : '从头播放';
+    this.setRecordIssueBusy(Boolean(issue.busy));
+    if (!d.recordIssueDialog.open) d.recordIssueDialog.showModal();
+  }
+
+  closeRecordIssue() {
+    this.recordIssue = null;
+    this.setRecordIssueBusy(false);
+    if (this.dom.recordIssueDialog?.open) this.dom.recordIssueDialog.close();
+  }
+
+  setRecordIssueBusy(busy) {
+    if (this.recordIssue) this.recordIssue.busy = Boolean(busy);
+    for (const button of [this.dom.recordIssueRetryBtn, this.dom.recordIssueContinueBtn]) {
+      if (button) button.disabled = Boolean(busy);
+    }
+  }
+
+  async retryRecordIssue() {
+    const issue = this.recordIssue;
+    if (!issue || issue.busy) return;
+    const generation = issue.generation;
+    if (generation !== this.currentGeneration || !this.playerActive) {
+      this.closeRecordIssue();
+      return;
+    }
+    this.setRecordIssueBusy(true);
+    try {
+      if (issue.kind === 'read') {
+        if (!this.storeAvailable || !this.store.available) {
+          if (generation !== this.currentGeneration || !this.playerActive) return;
+          issue.error = new Error('本地记录不可用');
+          this.setRecordIssueBusy(false);
+          this.dom.recordIssueMessage.textContent = '当前浏览器无法使用本地记录存储。原记录保持不变；'
+            + '可以再次重试，或选择静音从头播放。';
+          return;
+        }
+        let record;
+        try {
+          record = await this.store.getRecord(this.currentIdentity.id);
+        } catch (error) {
+          if (generation !== this.currentGeneration || !this.playerActive) return;
+          issue.error = error;
+          if (this.recordIssue === issue) {
+            this.setRecordIssueBusy(false);
+            this.dom.recordIssueMessage.textContent = `仍然无法读取上次的播放记录（${readableError(error)}）。`
+              + '原记录已保留，当前保持静音并暂不保存。可以再次重试，或选择静音从头播放。';
+          }
+          return;
+        }
+        if (generation !== this.currentGeneration || !this.playerActive) return;
+        this.applyLoadedRecord(record);
+        await this.startWithLoadedRecord(generation, record, { fromResume: issue.fromResume });
+      } else {
+        await this.startWithLoadedRecord(generation, this.currentRecord, { fromResume: issue.fromResume });
+      }
+    } finally {
+      if (generation === this.currentGeneration && this.playerActive
+        && this.recordIssue === issue) {
+        this.setRecordIssueBusy(false);
+      }
+    }
+  }
+
+  async continueRecordIssue() {
+    const issue = this.recordIssue;
+    if (!issue || issue.busy) return;
+    const generation = issue.generation;
+    if (generation !== this.currentGeneration || !this.playerActive) {
+      this.closeRecordIssue();
+      return;
+    }
+    this.closeRecordIssue();
+    if (issue.kind === 'read') {
+      // Unknown saved mute: continue silently. Starting from zero is only done
+      // because the user explicitly chose this option.
+      this.state.muted = true;
+      this.syncControls();
+      await this.startWithLoadedRecord(generation, null, {
+        fromResume: false, startAt: 0, explicitRestart: true,
+      });
+    } else {
+      await this.startWithLoadedRecord(generation, this.currentRecord, {
+        fromResume: false, startAt: 0, explicitRestart: true,
+      });
     }
   }
 
@@ -1384,15 +1594,13 @@ class VrFlowApp {
     const target = Math.max(0, Number(startAt) || 0);
     this.clearPreplayTimer();
     this.media.pause();
-    if (generation !== this.currentGeneration || !this.playerActive) return false;
+    if (generation !== this.currentGeneration || !this.playerActive) return 'superseded';
     const current = Number(video.currentTime) || 0;
-    if (!video.seeking && !video.ended && Math.abs(current - target) < 0.01) return true;
-    if (!this.media.seek(target)) {
-      // A saved position that cannot be applied must never silently leave the
-      // arbitrary pre-roll position in place.
-      if (target > 0) this.media.seek(0);
-      return false;
-    }
+    if (!video.seeking && !video.ended && Math.abs(current - target) < 0.01) return 'ok';
+    // A rejected resume seek must not silently turn into "start from zero and
+    // overwrite the old record". The caller offers retry/from-start explicitly.
+    if (!this.media.seek(target)) return 'seek-rejected';
+    let timedOut = false;
     await new Promise((resolve) => {
       let timer = null;
       const finish = () => {
@@ -1412,18 +1620,75 @@ class VrFlowApp {
       this.media.addEventListener('seeked', onSeeked);
       this.media.addEventListener('close', onAborted);
       this.media.addEventListener('sourcechange', onAborted);
-      timer = setTimeout(finish, SEEK_SETTLE_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        timedOut = true;
+        finish();
+      }, SEEK_SETTLE_TIMEOUT_MS);
     });
-    return true;
+    if (generation !== this.currentGeneration || !this.playerActive) return 'superseded';
+    if (timedOut) return 'timeout';
+    if (video.seeking) return 'timeout';
+    const actual = Number(video.currentTime) || 0;
+    if (!Number.isFinite(actual) || Math.abs(actual - target) > SEEK_POSITION_TOLERANCE) return 'mismatch';
+    return 'ok';
   }
 
-  startFormalPlaybackIfReady() {
+  scheduleFirstFrameStallCheck(generation) {
+    this.clearFirstFrameStallTimer();
+    if (!this.formalStartPending) return;
+    this.firstFrameStallTimer = setTimeout(
+      () => this.markFirstFrameStalled(generation), FIRST_FRAME_STALL_MS,
+    );
+  }
+
+  clearFirstFrameStallTimer() {
+    if (this.firstFrameStallTimer !== null) {
+      clearTimeout(this.firstFrameStallTimer);
+      this.firstFrameStallTimer = null;
+    }
+  }
+
+  markFirstFrameStalled(generation) {
+    this.firstFrameStallTimer = null;
+    if (generation !== this.currentGeneration || !this.playerActive || this.errorActive) return;
+    if (!this.formalStartPending || document.hidden) return;
+    if (this.needsPlayGesture || this.autoplayBlocked || this.contextLostUi) return;
+    if (this.dom.video.ended) return;
+    this.firstFrameStalled = true;
+    this.updatePlaybackUi();
+    this.updateBusyUi();
+  }
+
+  retryFirstFrame() {
+    if (!this.playerActive || this.errorActive || !this.formalStartPending) return;
+    this.firstFrameStalled = false;
+    this.userPausedBeforeStart = false;
+    this.updatePlaybackUi();
+    const generation = this.currentGeneration;
+    // A play() request may be stuck before any decoded picture. Restart it
+    // while still muted; the saved mute state is only restored after a frame.
+    if (this.media.playing) this.media.pause();
+    this.scheduler?.requestCapture?.();
+    this.media.play();
+    this.scheduleFirstFrameStallCheck(generation);
+    this.updateBusyUi();
+  }
+
+  maybeFinishFormalStart() {
     if (!this.formalStartPending) return false;
     if (!this.playerActive || this.errorActive || this.autoplayBlocked) return false;
     if (!this.pipelineActive || !this.pipelineReady || this.loading) return false;
     if (this.needsPlayGesture) return false;
     this.formalStartPending = false;
-    this.media.play();
+    this.firstFrameStalled = false;
+    this.clearFirstFrameStallTimer();
+    // The first correct frame has been uploaded and rendered: only now may the
+    // saved mute choice unmute the opening audio.
+    this.media.setMuted(this.state.muted);
+    this.updatePlaybackUi();
+    const shouldPlay = !this.media.playing && !this.userPausedBeforeStart;
+    this.userPausedBeforeStart = false;
+    if (shouldPlay) this.media.play();
     return true;
   }
 
@@ -1471,10 +1736,14 @@ class VrFlowApp {
       this.clearSaveTimer();
     }
     this.clearPreplayTimer();
+    this.clearFirstFrameStallTimer();
+    this.closeRecordIssue();
     this.saveReady = false;
     this.saveReadyGeneration = 0;
     this.formalStartPending = false;
     this.autoplayBlocked = false;
+    this.firstFrameStalled = false;
+    this.userPausedBeforeStart = false;
     this.stopPipeline();
     if (this.smoothingRaf !== null) {
       cancelAnimationFrame(this.smoothingRaf);
@@ -1526,6 +1795,7 @@ class VrFlowApp {
       updatedAt: 0,
     };
     this.statsPrev = null;
+    this.videoFrameDeliveries = 0;
   }
 
   resetMetricsSample() {
@@ -1535,6 +1805,7 @@ class VrFlowApp {
       time: performance.now(),
       frames: m.framesRendered || 0,
       uploads: m.frameUploads || 0,
+      deliveries: this.videoFrameDeliveries,
       dropped: quality ? quality.droppedVideoFrames : null,
       total: quality ? quality.totalVideoFrames : null,
     };
@@ -1577,6 +1848,11 @@ class VrFlowApp {
     const dt = Math.max(0.05, (now - prev.time) / 1000);
     const fps = Math.max(0, (m.framesRendered - prev.frames) / dt);
     const uploadsPerSecond = Math.max(0, (m.frameUploads - prev.uploads) / dt);
+    // Successful presented-frame deliveries counted by handleVideoFrame()
+    // (FRAME_INFO, not pause captures or camera-only draws). Older synthetic
+    // samples without the field fall back to their upload delta.
+    const deliveryBase = Number.isFinite(prev.deliveries) ? prev.deliveries : prev.uploads;
+    const deliveryFps = Math.max(0, (this.videoFrameDeliveries - (Number.isFinite(deliveryBase) ? deliveryBase : 0)) / dt);
     const quality = this.readVideoQuality();
     const droppedFrames = quality ? quality.droppedVideoFrames : null;
     const droppedDelta = quality && prev.dropped !== null
@@ -1584,15 +1860,32 @@ class VrFlowApp {
     // New decoded video frames are counted separately from camera/UI redraws.
     // `fps` stays the raw rendered-frame count; the auto-quality governor only
     // consumes the actual new-frame delivery rate.
-    const videoFpsEstimated = Boolean(this.scheduler?.frameRateEstimated);
-    let videoFps = uploadsPerSecond;
     const totalDelta = quality && prev.total !== null
-      ? Math.max(0, quality.totalVideoFrames - prev.total) : null;
-    if (!videoFpsEstimated && totalDelta !== null) {
-      // Uploads in one timing window can at most outnumber newly decoded frames
-      // by a boundary sample (1 fps tolerance); never let duplicates inflate
-      // the reported new-frame rate and the auto-quality governor's input.
-      videoFps = Math.min(videoFps, totalDelta / dt + 1);
+      ? quality.totalVideoFrames - prev.total : null;
+    const counterReset = Boolean(quality && prev.total !== null && (
+      quality.totalVideoFrames < prev.total
+      || (prev.dropped !== null && quality.droppedVideoFrames < prev.dropped)));
+    const counterStalled = Boolean(this.scheduler?.frameRateEstimated)
+      || (totalDelta === 0 && deliveryFps > 1);
+    let videoFps;
+    let videoFpsEstimated;
+    if (this.scheduler?.hasRVFC) {
+      // Native rVFC callbacks are the authoritative presented-frame signal.
+      // A stale auxiliary getVideoPlaybackQuality counter must never cap it.
+      videoFps = deliveryFps;
+      videoFpsEstimated = false;
+    } else if (!counterStalled && !counterReset && totalDelta !== null) {
+      // The reliable rAF fallback must subtract decoder drops from the new-
+      // frame ceiling. Keep uploadsPerSecond independent as the raw upload rate.
+      // The +1 fps allowance covers a timing-window boundary sample.
+      const newFrameDelta = Math.max(0, totalDelta - (droppedDelta ?? 0));
+      videoFps = Math.min(deliveryFps, newFrameDelta / dt + 1);
+      videoFpsEstimated = false;
+    } else {
+      // Missing API, no advancing counter, or a counter reset: keep an
+      // estimate for reporting but never drive automatic quality from it.
+      videoFps = deliveryFps;
+      videoFpsEstimated = true;
     }
     const redrawFps = Math.max(0, fps - videoFps);
     const expectedFps = expectedRenderFps(
@@ -1630,6 +1923,7 @@ class VrFlowApp {
       time: now,
       frames: m.framesRendered,
       uploads: m.frameUploads,
+      deliveries: this.videoFrameDeliveries,
       dropped: droppedFrames,
       total: quality ? quality.totalVideoFrames : null,
     };
@@ -1671,7 +1965,16 @@ class VrFlowApp {
     }
     this.updateBusyUi();
     this.updatePlaybackUi();
-    this.startFormalPlaybackIfReady();
+    if (this.formalStartPending) {
+      this.scheduleFirstFrameStallCheck(this.currentGeneration);
+      // Requesting the first decoded picture must not depend on already having
+      // rendered one. Stay muted: maybeFinishFormalStart() applies the saved
+      // mute preference only after that frame is uploaded and rendered.
+      if (!this.media.playing && !this.autoplayBlocked && !this.needsPlayGesture
+        && !this.userPausedBeforeStart) {
+        this.media.play();
+      }
+    }
   }
 
   stopPipeline() {
@@ -1691,6 +1994,7 @@ class VrFlowApp {
       return false;
     }
     this.renderNow(performance.now());
+    this.maybeFinishFormalStart();
     return true;
   }
 
@@ -1706,6 +2010,8 @@ class VrFlowApp {
       return;
     }
     this.renderNow(now);
+    if (!info?.captured) this.videoFrameDeliveries += 1;
+    this.maybeFinishFormalStart();
   }
 
   observeFrameMetadata(metadata) {
@@ -1733,7 +2039,7 @@ class VrFlowApp {
   updateBusyUi() {
     let text = '';
     if (this.playerActive && !this.errorActive) {
-      if (this.loading) text = '正在打开视频…';
+      if (this.loading) text = this.firstFrameStalled ? '还没有显示视频画面' : '正在打开视频…';
       else if (this.contextLostUi) text = '图形上下文恢复中…';
       else if (this.buffering && this.media?.playing) text = '缓冲中…';
     }
@@ -1752,10 +2058,14 @@ class VrFlowApp {
     setElementHidden(d.pauseIcon, !playing);
     d.playBtn.setAttribute('aria-label', playing ? '暂停' : '播放');
     d.playBtn.title = playing ? '暂停' : '播放';
-    setElementHidden(d.muteIcon, !this.state.muted);
-    setElementHidden(d.volumeIcon, this.state.muted);
-    d.muteBtn.setAttribute('aria-label', this.state.muted ? '取消静音' : '静音');
-    d.muteBtn.setAttribute('aria-pressed', String(Boolean(this.state.muted)));
+    // Until the confirmed first frame is rendered, startup is always silent.
+    // Show the actual (forced-muted) state instead of an unmuted preference
+    // that has not been applied yet.
+    const mutedShown = Boolean(this.loading || this.formalStartPending || this.state.muted);
+    setElementHidden(d.muteIcon, !mutedShown);
+    setElementHidden(d.volumeIcon, mutedShown);
+    d.muteBtn.setAttribute('aria-label', mutedShown ? '取消静音' : '静音');
+    d.muteBtn.setAttribute('aria-pressed', String(mutedShown));
     d.speedSelect.value = String(this.state.playbackRate);
     d.lockBtn.setAttribute('aria-pressed', String(this.touchLocked));
     d.lockBadge.hidden = !this.touchLocked;
@@ -1764,27 +2074,37 @@ class VrFlowApp {
     // independent. The prompt must stay reachable while loading is still
     // true, otherwise a rejected autoplay with only metadata available has
     // no playable control at all.
-    const promptVisible = Boolean(this.needsPlayGesture)
+    const stalledRetry = Boolean(this.firstFrameStalled && this.formalStartPending
+      && !this.needsPlayGesture);
+    const promptVisible = Boolean(this.needsPlayGesture || stalledRetry)
       && !this.errorActive && !this.touchLocked && this.playerActive && !this.contextLostUi;
     d.playPrompt.hidden = !promptVisible;
     if (promptVisible) {
-      const replay = this.dom.video.ended;
-      if (d.playPromptLabel) d.playPromptLabel.textContent = replay ? '重新播放' : '轻触播放';
-      d.playPrompt.setAttribute('aria-label', replay ? '重新播放' : '开始播放');
+      if (stalledRetry) {
+        if (d.playPromptLabel) d.playPromptLabel.textContent = '重试取帧';
+        d.playPrompt.setAttribute('aria-label', '重新尝试获取视频画面');
+      } else {
+        const replay = this.dom.video.ended;
+        if (d.playPromptLabel) d.playPromptLabel.textContent = replay ? '重新播放' : '轻触播放';
+        d.playPrompt.setAttribute('aria-label', replay ? '重新播放' : '开始播放');
+      }
     }
     this.updateFullscreenUi();
   }
 
   async togglePlayback() {
-    if (!this.playerActive || this.errorActive || this.textureLimitError) return;
+    if (!this.playerActive || this.errorActive || this.textureLimitError || this.recordIssue) return;
     // After an autoplay rejection the gesture prompt is the only way to get a
     // fresh user activation, so allow this retry even while the first frame
     // is still being awaited.
-    if (this.loading && !this.needsPlayGesture) return;
+    if (this.loading && !this.needsPlayGesture && !this.formalStartPending
+      && !this.firstFrameStalled) return;
     this.revealControls();
     if (this.media.playing) {
+      if (this.formalStartPending) this.userPausedBeforeStart = true;
       this.media.pause();
     } else {
+      this.userPausedBeforeStart = false;
       if (this.dom.video.ended && !(this.state.abEnabled && this.state.abB !== null)) {
         this.media.seek(0);
       }
@@ -1843,7 +2163,10 @@ class VrFlowApp {
 
   toggleMute() {
     this.state.muted = !this.state.muted;
-    this.media.setMuted(this.state.muted);
+    // Keep the forced mute during startup; maybeFinishFormalStart() applies
+    // the user's choice after the first confirmed frame exists.
+    const forcedMuted = this.loading || this.formalStartPending;
+    this.media.setMuted(forcedMuted ? true : this.state.muted);
     this.updatePlaybackUi();
     this.scheduleSave('mute');
     this.showToast(this.state.muted ? '已静音' : '已取消静音');
@@ -1943,7 +2266,7 @@ class VrFlowApp {
       case 'play':
         this.needsPlayGesture = false;
         this.autoplayBlocked = false;
-        this.formalStartPending = false;
+        if (this.formalStartPending) this.scheduleFirstFrameStallCheck(this.currentGeneration);
         if (this.state.abEnabled && this.maybeEnforceAB(true)) {
           // Seeking to A before the first frame of this play attempt.
         }
@@ -2027,7 +2350,7 @@ class VrFlowApp {
         }
         break;
       case 'volumechange':
-        if (this.state.muted !== video.muted) {
+        if (!this.loading && !this.formalStartPending && this.state.muted !== video.muted) {
           this.state.muted = video.muted;
           this.updatePlaybackUi();
         }
@@ -2045,11 +2368,15 @@ class VrFlowApp {
 
   async acquireWakeLock() {
     if (!('wakeLock' in navigator) || document.hidden || this.wakeLock
-      || this.wakeLockRequestPending || this.errorActive || !this.playerActive) return;
+      || this.errorActive || !this.playerActive || !this.media.playing) return;
     const generation = this.currentGeneration;
+    if (this.wakeLockPending.has(generation)) return;
+    this.wakeLockPending.add(generation);
     this.wakeLockRequestPending = true;
+    let requestSucceeded = false;
     try {
       const lock = await navigator.wakeLock.request('screen');
+      requestSucceeded = true;
       // The request is asynchronous: the file may have changed, playback may
       // have paused or a fatal error may have arrived while it was pending.
       // Never keep a late lock in those cases.
@@ -2066,7 +2393,16 @@ class VrFlowApp {
     } catch {
       // Wake Lock is an optional enhancement.
     } finally {
-      this.wakeLockRequestPending = false;
+      this.wakeLockPending.delete(generation);
+      this.wakeLockRequestPending = this.wakeLockPending.size > 0;
+      // A successful request for an older clip was released above. Re-check
+      // the current clip after the request settles so a pending old request
+      // cannot starve the new clip's wake lock. Permission rejection is never
+      // retried here, so denial cannot become an infinite loop.
+      if (requestSucceeded && this.playerActive && !document.hidden && this.media.playing
+        && !this.errorActive && !this.wakeLock) {
+        this.acquireWakeLock();
+      }
     }
   }
 
@@ -2238,7 +2574,8 @@ class VrFlowApp {
       if (event.key === 'Tab') this.trapDrawerFocus(event);
       return;
     }
-    if (this.errorActive || this.touchLocked || (this.loading && !this.needsPlayGesture)) return;
+    if (this.recordIssue || this.errorActive || this.touchLocked
+      || (this.loading && !this.needsPlayGesture && !this.formalStartPending && !this.firstFrameStalled)) return;
     const target = event.target;
     if (target instanceof Element
       && target.closest('input, select, textarea, [contenteditable="true"]')) return;
@@ -2548,6 +2885,9 @@ class VrFlowApp {
           smooth: { ...app.smooth },
           playerActive: app.playerActive,
           saveReady: app.saveReady,
+          formalStartPending: app.formalStartPending,
+          firstFrameStalled: app.firstFrameStalled,
+          recordIssue: app.recordIssue ? app.recordIssue.kind : null,
           loading: app.loading,
           buffering: app.buffering,
           errorActive: app.errorActive,

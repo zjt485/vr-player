@@ -1,6 +1,6 @@
 # 验收清单与执行记录
 
-最后执行：2026-12-25。环境：Windows 11 专业版、Node 24.15.0、Chrome 159.0.8154.108 headless（SwiftShader 软件 WebGL）、测试服务器挂在 `/vr-player/`；阶段 4 另在 Edge 159.0.4402.78 通过核心 3 项子集（VR180 像素、暂停 seek、PWA 子路径），阶段 6 已用同一 Edge 版本重跑该 3 项子集并通过。**桌面无头自动化不算 iPhone 实测**；真机状态见下方“真机待测”，不要将未测项视为通过。
+最后执行：2026-12-25。环境：Windows 11 专业版、Node 24.15.0、Chrome 159.0.8154.108 headless（SwiftShader 软件 WebGL）、测试服务器挂在 `/vr-player/`；阶段 4 另在 Edge 159.0.4402.78 通过核心 3 项子集（VR180 像素、暂停 seek、PWA 子路径），阶段 6 已用同一 Edge 版本重跑该 3 项子集并通过；阶段 7 未重跑 Edge 子集。**桌面无头自动化不算 iPhone 实测**；真机状态见下方“真机待测”，不要将未测项视为通过。
 
 合成测试素材（已随仓库提供，非用户影片）：`tests/fixtures/`。`vr180-sbs-pattern.png` / `vr180-sbs.mp4` 为左右眼不同蓝/棕底色的经纬网格，带左右方向箭头、朝上箭头、中心圆环十字和角标；`vr180-sbs-long.mp4` 是 30 秒同图案；`vr180-sbs-timecode.mp4` 每秒用红/黄绿/蓝/黄方块改变中心颜色以验证 seek 重绘；另有 `flat-16x9.mp4`、`vr360-mono.mp4`、`vr360-seam.mp4`（首/末列红蓝高对比接缝）、`audio-only.mp4`（0×0 无视频轨）、`fisheye180.mp4` 与各自图案。均由 `tests/generate-fixtures.mjs` 用原创新图案 + FFmpeg/libx264/AAC 生成，无受版权依赖。
 
@@ -24,7 +24,7 @@
 - [x] **全屏为单 Canvas 画面**：桌面 Chrome 原生元素全屏 `document.fullscreenElement === #stage`，Canvas/控制条均在舞台内、隐藏 `<video>` 仅 ≤2px 目标；模拟元素全屏 API 不可用时 CSS 铺满并匹配真实像素、退出恢复。
   - 证据：`Native container fullscreen...`、`Fullscreen: probing fails cleanly...`。
 - [x] **/vr-player/ 下首次加载、缓存后离线重开、资源升级、清除记录、重选文件恢复；检查外传**。
-  - 证据：`Sub-path service worker...` 从 sw.js 读取当前版本并模拟下一 patch（当前 `1.0.2→1.0.3`）旧缓存删除、离线 reload、离线选本地文件并得真实 VR180 中心像素；`window.__vrflowTest` 记录删除与 reload 无恢复；页面请求仅同源 `/vr-player/` 资源与本地 blob 媒体、全部 GET 无请求体，无外站/媒体 HTTP 请求；Service Worker 缓存不含 mp4、测试文件、blob/data/查询串。`Per-file records...` 验证同文件配置/进度恢复、新文件不继承旧配置。
+  - 证据：`Sub-path service worker...` 从 sw.js 读取当前版本并模拟下一 patch（当前 `1.0.3→1.0.4`）旧缓存删除、离线 reload、离线选本地文件并得真实 VR180 中心像素；`window.__vrflowTest` 记录删除与 reload 无恢复；页面请求仅同源 `/vr-player/` 资源与本地 blob 媒体、全部 GET 无请求体，无外站/媒体 HTTP 请求；Service Worker 缓存不含 mp4、测试文件、blob/data/查询串。`Per-file records...` 验证同文件配置/进度恢复、新文件不继承旧配置。
 - [x] **IndexedDB 不可用、记录身份冲突/白名单**：`indexedDB=undefined` 时播放与投影正常、设置提示“本地记录暂不可用”；同元数据不同采样内容得到不同 ID；记录无 Blob/URL/字节。
   - 证据：`IndexedDB unavailable...`、`tests/unit/storage.test.mjs`。
 - [x] **其他浏览器生命周期**：rVFC 缺失时降级 rAF（仅 `currentTime` 变化才上传）、`WEBGL_lose_context` 丢失/恢复重绘、模拟 `document.hidden` 停止出帧/恢复 capture。
@@ -60,6 +60,23 @@
   - 证据：`VRFlow-review-2.test.mjs` M、`tests/browser/review2.test.mjs` 估算用例、`tests/browser/core.test.mjs` rAF 回退用例。
 
 自动化命令与最终结果见 [PROGRESS.md](PROGRESS.md)：修复后第二轮 `node --test VRFlow-review-2.test.mjs` **5/5**（修复前 0/5）、旧回归 **9/9**、`npm test` **48 单测 + 30 浏览器用例全部通过**。版本与 Service Worker 缓存统一为 **1.0.2**。上述均为 Windows 11 + Chrome 159 headless SwiftShader 桌面结果；无新增真机结论。
+
+## 审查报告回归（阶段 7，1.0.3）
+
+- [x] **N 慢首帧/停滞重试**：模拟首次预播请求挂起（`readyState` 仅元数据），记录/定位完成后仍会发出静音取帧请求，首帧成功上传并绘制前媒体保持静音；超过 1.8 s 未出帧显示“重试取帧”入口，点击后真实 `play()` 出帧并最终恢复保存的静音状态。等待期间切片、返回首页、重复播放切换都能放弃旧 generation/计时器而不残留 loading 或对话框。
+  - 证据：`VRFlow-review-3.test.mjs` N；`tests/browser/review3.test.mjs` 的“First-frame stall…”、“Switching files while the first frame is pending…”、“Going home while the first frame is pending…”、“Repeated play toggles…”；既有 B/J 回归仍通过。
+- [x] **P 读取记录失败保护**：让下一次 `getRecord` 抛出 UnknownError（读写其余正常），媒体元素保持静音、`canSaveCurrent()=false`、`errorActive=false`，返回首页后原 12 s / yaw 35° / muted 记录不变；点“重试读取”成功后按旧配置/位置续播并可继续保存新调整；连续失败后“静音从头播放”才从头开始并覆盖保存；`indexedDB=undefined` 时仍可播放/投影（旧用例通过）。
+  - 证据：`VRFlow-review-3.test.mjs` P；`tests/browser/review3.test.mjs` 的记录重试与重复失败后静音从头用例；`tests/browser/core.test.mjs` IndexedDB 不可用用例。**故障为测试注入，不是真机存储故障。**
+- [x] **O 定位失败/超时不丢进度**：拒绝 12 s 的 `currentTime` 赋值时，`positionAtStart` 返回 `seek-rejected`，不把回退到 0 当作成功，`canSaveCurrent()=false`、隐藏原记录不动、保持静音和给出“重试定位/从头播放”选择；恢复 seek 后重试成功回到 12 s；用 2 s 无 `seeked` 模拟超时同样进入失败分支并非静默成功；明确选择从头播放后才按 0 保存新记录（保留原视角配置）。
+  - 证据：`VRFlow-review-3.test.mjs` O；`tests/browser/review3.test.mjs` 的拒绝 seek、seek 超时、从头选择三用例。
+- [x] **Q 按片源代次管理唤醒锁**：第一段片源的 `wakeLock.request()` 挂起时切到第二段，第二段仍会发出请求并恰好持有有效锁；旧请求迟到返回的锁立即释放；权限拒绝不会轮询重试，之后切到新片（允许）可正常获取锁。
+  - 证据：`VRFlow-review-3.test.mjs` Q；`tests/browser/review3.test.mjs` 的拒绝/后续允许用例；`review2.test.mjs` 迟到锁释放用例。**为模拟 Wake Lock，非真实系统锁。**
+- [x] **R rVFC 帧率不被停滞辅助计数压低**：保留真实 `requestVideoFrameCallback`，把 `getVideoPlaybackQuality` 总帧/丢帧固定为 0，约 2.1 s 的确认窗口仍有真实回调/上传，`stats.videoFps` 不再被压到 1；`videoFpsEstimated=false`，`uploadsPerSecond` 独立保留；新增的 `videoFrameDeliveries` 只计成功绘制的新帧回调，不计暂停抓帧/相机重绘。
+  - 证据：`VRFlow-review-3.test.mjs` R；`tests/browser/review3.test.mjs` rVFC 停滞辅助计数用例。
+- [x] **S rAF 兼容路径扣除丢帧**：1 s 窗口总帧 +30、丢帧 +18、上传 60 时上限为 `max(0,30−18)/1+1≈13`，`uploadsPerSecond` 仍约 60，`stats.droppedDelta=18`；零丢帧用 30+1 上限，部分丢帧为 12+1；计数回退/停滞/API 不可用时 `videoFpsEstimated=true` 且跳过 governor，下一窗口可恢复。
+  - 证据：`VRFlow-review-3.test.mjs` S；`tests/browser/review3.test.mjs` 的零丢帧/部分丢帧/计数重置/停滞/API 不可用用例。
+
+自动化命令与最终结果见 [PROGRESS.md](PROGRESS.md)：修复后第三轮 `node --test VRFlow-review-3.test.mjs` **6/6**（修复前 0/6）、前两轮 **14/14**、`npm test` **48 单测 + 42 浏览器用例全部通过**（30 个原有 + 本轮 review3 新增 12 个）。版本与 Service Worker 缓存统一为 **1.0.3**。上述均为 Windows 11 + Chrome 159 headless SwiftShader 桌面结果；无新增真机结论。
 
 ## 真机待测（未执行，不算通过）
 

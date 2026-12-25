@@ -1616,6 +1616,24 @@ svg {
   flex: 1;
 }
 
+.record-issue-actions {
+  flex-wrap: wrap;
+}
+
+.record-issue-actions #recordIssueRetryBtn {
+  flex: 1 1 140px;
+}
+
+.record-issue-actions #recordIssueContinueBtn {
+  flex: 1 1 140px;
+}
+
+.record-issue-actions #recordIssueHomeBtn {
+  flex: 1 0 100%;
+  justify-content: center;
+  text-align: center;
+}
+
 .danger-button {
   border-color: rgba(255, 255, 255, 0.12);
   background: #c64d4d;

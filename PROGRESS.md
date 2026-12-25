@@ -1,6 +1,6 @@
 # 进度
 
-最后更新：2026-12-25。基线：`main` 的 `7efecc1`（只有说明/提示词，无播放器代码）；本轮保留已有文件并按四阶段实现、测试、复核。随后 `git pull` 到审查提交 `cf82e4a`（`9f5f8cd` 的 `VRFlow-review.md` 与 `VRFlow-review.test.mjs`），按报告完成 A–H 修复并将应用/缓存版本更新到 1.0.1。再 `git pull` 到 `69a6128`（`f0556ff` 的 `VRFlow-review-2.md` 与 `VRFlow-review-2.test.mjs`），按第二轮报告完成 I–M 修复并将版本更新到 1.0.2。
+最后更新：2026-12-25。基线：`main` 的 `7efecc1`（只有说明/提示词，无播放器代码）；本轮保留已有文件并按四阶段实现、测试、复核。随后 `git pull` 到审查提交 `cf82e4a`（`9f5f8cd` 的 `VRFlow-review.md` 与 `VRFlow-review.test.mjs`），按报告完成 A–H 修复并将应用/缓存版本更新到 1.0.1。再 `git pull` 到 `69a6128`（`f0556ff` 的 `VRFlow-review-2.md` 与 `VRFlow-review-2.test.mjs`），按第二轮报告完成 I–M 修复并将版本更新到 1.0.2。再 `git pull --ff-only` 到 `07d8e5e`（`c727ebf` 的 `VRFlow-review-3.md` 与 `VRFlow-review-3.test.mjs`），完成第三轮 N–S 修复并更新到 1.0.3；未跟踪的用户文件 `pnpm-lock.yaml` 保持未提交。
 
 ## 总览
 
@@ -133,17 +133,39 @@
 - **改动文件**：`js/main.js`、`js/player.js`、`js/renderer.js`、`js/config.js`、`sw.js`、`package.json`、`package-lock.json`、`tests/browser/review2.test.mjs`、`README.md`、`ARCHITECTURE.md`、`TESTING.md`、`PROGRESS.md`。
 - **下一步**：在真实 iPhone/HTTPS 上验证开片静音预播→定位→正式播放、自动播放被拒提示、慢 IndexedDB 下锁屏/切后台与返回、真机自动锁屏是否恢复；其余真机性能与 8K 项按 TESTING.md 保持未勾选。
 
+## 阶段 7 · 第三轮审查报告 N–S 修复（1.0.3）
+
+- **审查基线**：`git pull --ff-only` 快进到 `07d8e5e`，新增 `VRFlow-review-3.md` 与 `VRFlow-review-3.test.mjs`；保留 1.0.2 及以前全部修改和未跟踪的 `pnpm-lock.yaml`。修改前 `node --test VRFlow-review-3.test.mjs`：**0/6 通过**，逐项与报告一致——N `attempts:1, loading:true, ready:1, paused:true, prompt:false, active:false`；O `eligible:true, stored/t≈0.551`；P `unmutedPlaying:[0], stored≈0.917, yaw:0, muted:false`；Q `requests:1, releases:1, held:false, playing:true`；R `reported:1, uploads≈30.4, after:1`；S `dropped:18, reported≈30.99`（期望 ≤13.1）。
+- **N · 慢首帧与停滞重试**：把「请求解码」和「已渲染首帧」解耦。位置确认并设置 `formalStartPending` 后，视频保持强制静音；`readyState` 只有 metadata 时也调用静音 `media.play()` 请求解码，正常路径由 `startPipeline` 在 `readyState>=2` 后接管；`maybeFinishFormalStart()` 只在首帧成功上传并绘制后清 pending、应用 `state.muted`（必要时正式 `play()`），因此等待期间不会提前出声。首帧未到超过 `FIRST_FRAME_STALL_MS=1800` 时设 `firstFrameStalled`，显示“重试取帧”可点入口，`retryFirstFrame()` 重新请求（播放中先 pause/请求 capture 再 play），成功后按原静音选择恢复；`togglePlayback`/空格允许在 formal pending/停滞状态操作，`userPausedBeforeStart` 记录用户主动暂停避免自动续播；`playrejected` 不再清掉 `formalStartPending`，手动手势重试仍能继续到首帧并应用保存静音。切片/返回首页清理 stall timer、pending 与 UI，generation 检查丢弃旧异步。换片时残留的 `wakeLockPending` 留给迟到锁自行释放，不拦新片（见 Q）。
+- **P · 读取记录失败保护**：`LocalStore.getRecord` 保持「返回记录/null 表示成功」的旧调用接口，但 IndexedDB 抛错时改为记录 `lastError` 后重新抛出，让调用方区分「无记录」与「读取失败」。`openSelectedFile` 先检测并应用默认状态，捕获读取错误后进入 `showRecordIssue({kind:'read'})`：保持静音、`saveReady=false`、`errorActive=false`，弹出 `#recordIssueDialog`（重试读取 / 静音从头播放 / 返回首页并保留原记录）；`retryRecordIssue()` 用当前 generation，确认成功后重新应用旧记录配置与位置并走正常首帧/静音恢复；连续失败继续保留原记录和静音，`continueRecordIssue()` 才把 `state.muted` 设为 true 并从 0 开始，之后 `saveReady` 恢复；`goHome` 关闭对话框且因为 `canSaveCurrent()=false` 不覆盖旧记录。完全禁用 IndexedDB 的出厂路径仍按 `storeAvailable=false` 正常播放/投影（旧用例保持通过）。
+- **O · 定位失败/超时不丢进度**：`positionAtStart` 改为 `ok` / `seek-rejected` / `timeout` / `mismatch` / `superseded`，`seeked` 后核验 `video.seeking=false` 与 `|currentTime-target|<=0.25 s`；2 s 超时是失败，不再返回 true；只有 generation 未变且仍 active 才处理。失败时 `startWithLoadedRecord` 走 `showRecordIssue({kind:'seek'})`，同样保持静音、不设 `saveReady`、原记录不动，对话框按钮为“重试定位 / 从头播放 / 返回首页”；重试期间再次失败保持对话框与记录；重试成功按原保存位置恢复；用户明确点“从头播放”才以 `startAt=0` 走正常首帧流程并允许保存，保留旧记录里的视角/静音等配置。`continueRecordIssue`/重试成功都清除问题状态，之后正常调整仍能保存。
+- **Q · 唤醒锁按片源代次**：`wakeLockPending` 改为 generation 集合（`wakeLockRequestPending` 仍为集合非空的兼容布尔值），同代至多一个 pending；旧片挂起请求不再阻止新片发出自己的请求；旧请求迟到后用 generation/`playerActive`/`document.hidden`/`media.playing`/`errorActive` 校验并立即 `release()`；成功结束的旧请求在 finally 中重新检查当前片源并在需要时补申请，权限拒绝（未成功）不自动重试，避免无限循环。`releaseWakeLock`/pause/error/goHome/visibility 的释放路径保持不变。
+- **R · rVFC 帧率不被辅助计数压低**：新增 `videoFrameDeliveries`，只在 `handleVideoFrame` 的新帧（非 `captured`）成功上传并 `renderNow` 后自增；暂停 seek 的 capture、相机/界面重绘、失败上传均不计。`sampleStats` 对 `scheduler.hasRVFC=true` 直接按该交付窗口计算 `videoFps`，不使用 `getVideoPlaybackQuality` 的上限、`videoFpsEstimated=false`；`uploadsPerSecond` 保持原始上传率；governor 仍使用真实 rVFC 新帧率并按既有条件判断。旧的 `statsPrev` 合成样本缺 `deliveries` 时回退到其 `uploads` 字段，兼容既有 H/S 回归。
+- **S · rAF 兼容路径扣除丢帧**：fallback 且计数可靠时 `videoFps=min(deliveryFps, max(0,totalDelta-droppedDelta)/dt + 1)`（1 fps 边界容差、不把上传次数当新帧），`uploadsPerSecond` 独立；新增总帧/丢帧下降的 reset 检测及「播放中总帧计数不前进」的停滞检测（叠加 `scheduler.frameRateEstimated`）；API 缺失、计数停滞/回退时 `videoFpsEstimated=true`，报告用交付率作估算但跳过 governor。零丢帧、部分丢帧、计数器重置、停滞、API 不可用分别有浏览器断言；原有 M（0.5× rAF）与无计数估算用例保持通过。
+- **界面/文案**：新增 `#recordIssueDialog`（重试、继续/静音从头、保留原记录返回首页）、`#firstFrameStalled` 状态与“重试取帧”提示（`#playPrompt` 的动态标签/无障碍名称），`updatePlaybackUi` 在强制静音阶段显示实际静音图标；`volumechange` 在 forced-mute 阶段不反写偏好状态；CSS 增加对话框按钮布局。`getState()` 暴露 `formalStartPending`/`firstFrameStalled`/`recordIssue` 便于回归。
+- **版本、缓存与测试**：`js/config.js APP_VERSION`、`sw.js CACHE_VERSION`、`package.json`/`package-lock.json` 统一到 **1.0.3**；PWA 测试继续动态读取当前版本并模拟下一 patch（1.0.3→1.0.4）。新增 `tests/browser/review3.test.mjs` **12 项**并加入 `test:browser`：首帧停滞重试/不提前出声、等待期切片、等待期退出、重复点击、记录读取失败与重试后再保存、重复读失败后静音从头、拒绝定位/超时/重试、从头选择、唤醒锁拒绝不轮询、rVFC 停滞辅助计数、以及零丢帧/部分丢帧/计数重置/停滞/API 不可用的 rAF FPS 断言。更新 `README.md`、`ARCHITECTURE.md`、`TESTING.md` 与本节。
+- **最终验证**（Windows 11 + Chrome 159.0.8154.108 headless SwiftShader + Node 24.15；无真机）：
+  - `node --test VRFlow-review-3.test.mjs`：**6 通过 / 0 失败**（修复前 0/6）。
+  - `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs`：**14 通过 / 0 失败**（9 + 5，保留全部旧断言）。
+  - `npm run test:unit`：**48 通过 / 0 失败**。
+  - `npm test`：fixtures 跳过已有合成视频；单测 **48/48**；浏览器 **42/42**（原 30 + 本轮 review3 新增 12，含 PWA 2 项），全部通过（实测结果见下方验证摘要）。
+- **未验证/影响**：仍无 iPhone 15 Pro 及以上 Safari/主屏幕真机；首帧停滞计时与“重试取帧”只在桌面无头 SwiftShader + 模拟挂起 `play()/readyState` 下验证；读取失败、seek 超时/拒绝、GL 错误、唤醒锁、权限拒绝均为测试注入，不代表真机存储/系统锁/8K 性能结论。iPhone Safari 若在异步读记录后才允许正式 `play()`，仍按既有“轻触播放”入口等待手势；读记录失败后自动播放策略与真机存储事务行为未实测。无 8K 解码/显存压力/发热数据；未重跑阶段 4/6 的 Edge 3 项子集。
+- **改动文件**：`js/main.js`、`js/storage.js`、`index.html`、`css/style.css`、`js/config.js`、`sw.js`、`package.json`、`package-lock.json`、`tests/browser/review3.test.mjs`、`README.md`、`ARCHITECTURE.md`、`TESTING.md`、`PROGRESS.md`。
+- **下一步**：在真实 iPhone/HTTPS 上验证慢首帧/首帧停滞重试（含暂停、切换、退出的真实手势）、读记录失败/定位失败对话框与静音从头、权限拒绝后的唤醒锁行为；其余真机项按 TESTING.md 保持未勾选。
+
 ## 验证结果摘要
 
 | 命令 | 实测结果 | 环境/备注 |
 | --- | --- | --- |
+| `node --test VRFlow-review-3.test.mjs` | 6 通过，0 失败 | 第三轮 N–S 回归；修复前基线 0/6 |
+| `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs` | 14 通过，0 失败 | 第一/二轮 A–M 回归；旧断言未删减/放宽 |
 | `node --test VRFlow-review-2.test.mjs` | 5 通过，0 失败 | 第二轮审查 I–M 回归；修复前基线 0/5 |
 | `node --test VRFlow-review.test.mjs` | 9 通过，0 失败 | 审查报告 A–H/D2 回归；修复前基线 0/9 |
 | `npm run test:unit` | 48 通过，0 失败 | Node 24.15；纯 CPU/数学/记录/策略（原 46 + 新增 2） |
-| `npm test` / `test:browser` | 48 单测 + 30 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/`（原 26 + 第二轮新增 4） |
-| Edge 159 核心子集 | 3 通过，0 失败（阶段 6 已重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
+| `npm test` / `test:browser` | 48 单测 + 42 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/`（原 30 + 第三轮 review3 新增 12） |
+| Edge 159 核心子集 | 3 通过，0 失败（阶段 6 曾重跑；阶段 7 未重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
 | `npm run test:fixtures` | 已有合成视频时跳过编码；`--force` 可重生成 | FFmpeg libx264/aac；样本非用户媒体 |
-| 人工/独立复核 | 第二轮 I–M 已按上文修复并回归；GL 错误/唤醒锁为模拟，无伪造真机结论 | 尚未真机 |
+| 人工/独立复核 | 第三轮 N–S 已按上文修复并回归；读记录失败/seek 拒绝超时/GL 错误/唤醒锁为测试注入或模拟，无伪造真机结论 | 尚未真机 |
 
 ## 文件与交付说明
 
