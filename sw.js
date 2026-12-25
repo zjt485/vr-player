@@ -1,5 +1,5 @@
 /* VRFlow static app-shell service worker. No media, blobs, range requests or user data are cached. */
-const CACHE_VERSION = '1.0.1';
+const CACHE_VERSION = '1.0.2';
 const CACHE_PREFIX = 'vrflow-static-';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 

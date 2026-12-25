@@ -1,6 +1,6 @@
 # 验收清单与执行记录
 
-最后执行：2026-12-25。环境：Windows 11 专业版、Node 24.15.0、Chrome 159.0.8154.108 headless（SwiftShader 软件 WebGL）、测试服务器挂在 `/vr-player/`；阶段 4 另在 Edge 159.0.4402.78 通过核心 3 项子集（VR180 像素、暂停 seek、PWA 子路径），阶段 5 未重跑。**桌面无头自动化不算 iPhone 实测**；真机状态见下方“真机待测”，不要将未测项视为通过。
+最后执行：2026-12-25。环境：Windows 11 专业版、Node 24.15.0、Chrome 159.0.8154.108 headless（SwiftShader 软件 WebGL）、测试服务器挂在 `/vr-player/`；阶段 4 另在 Edge 159.0.4402.78 通过核心 3 项子集（VR180 像素、暂停 seek、PWA 子路径），阶段 6 已用同一 Edge 版本重跑该 3 项子集并通过。**桌面无头自动化不算 iPhone 实测**；真机状态见下方“真机待测”，不要将未测项视为通过。
 
 合成测试素材（已随仓库提供，非用户影片）：`tests/fixtures/`。`vr180-sbs-pattern.png` / `vr180-sbs.mp4` 为左右眼不同蓝/棕底色的经纬网格，带左右方向箭头、朝上箭头、中心圆环十字和角标；`vr180-sbs-long.mp4` 是 30 秒同图案；`vr180-sbs-timecode.mp4` 每秒用红/黄绿/蓝/黄方块改变中心颜色以验证 seek 重绘；另有 `flat-16x9.mp4`、`vr360-mono.mp4`、`vr360-seam.mp4`（首/末列红蓝高对比接缝）、`audio-only.mp4`（0×0 无视频轨）、`fisheye180.mp4` 与各自图案。均由 `tests/generate-fixtures.mjs` 用原创新图案 + FFmpeg/libx264/AAC 生成，无受版权依赖。
 
@@ -24,11 +24,11 @@
 - [x] **全屏为单 Canvas 画面**：桌面 Chrome 原生元素全屏 `document.fullscreenElement === #stage`，Canvas/控制条均在舞台内、隐藏 `<video>` 仅 ≤2px 目标；模拟元素全屏 API 不可用时 CSS 铺满并匹配真实像素、退出恢复。
   - 证据：`Native container fullscreen...`、`Fullscreen: probing fails cleanly...`。
 - [x] **/vr-player/ 下首次加载、缓存后离线重开、资源升级、清除记录、重选文件恢复；检查外传**。
-  - 证据：`Sub-path service worker...` 从 sw.js 读取当前版本并模拟下一 patch（当前 `1.0.1→1.0.2`）旧缓存删除、离线 reload、离线选本地文件并得真实 VR180 中心像素；`window.__vrflowTest` 记录删除与 reload 无恢复；页面请求仅同源 `/vr-player/` 资源与本地 blob 媒体、全部 GET 无请求体，无外站/媒体 HTTP 请求；Service Worker 缓存不含 mp4、测试文件、blob/data/查询串。`Per-file records...` 验证同文件配置/进度恢复、新文件不继承旧配置。
+  - 证据：`Sub-path service worker...` 从 sw.js 读取当前版本并模拟下一 patch（当前 `1.0.2→1.0.3`）旧缓存删除、离线 reload、离线选本地文件并得真实 VR180 中心像素；`window.__vrflowTest` 记录删除与 reload 无恢复；页面请求仅同源 `/vr-player/` 资源与本地 blob 媒体、全部 GET 无请求体，无外站/媒体 HTTP 请求；Service Worker 缓存不含 mp4、测试文件、blob/data/查询串。`Per-file records...` 验证同文件配置/进度恢复、新文件不继承旧配置。
 - [x] **IndexedDB 不可用、记录身份冲突/白名单**：`indexedDB=undefined` 时播放与投影正常、设置提示“本地记录暂不可用”；同元数据不同采样内容得到不同 ID；记录无 Blob/URL/字节。
   - 证据：`IndexedDB unavailable...`、`tests/unit/storage.test.mjs`。
 - [x] **其他浏览器生命周期**：rVFC 缺失时降级 rAF（仅 `currentTime` 变化才上传）、`WEBGL_lose_context` 丢失/恢复重绘、模拟 `document.hidden` 停止出帧/恢复 capture。
-  - 证据：`requestAnimationFrame fallback...`、`WebGL context loss/restore...`；另有丢失上下文期间换片不报伪纹理上限、恢复后继续的用例。
+  - 证据：`requestAnimationFrame fallback...`、`WebGL context loss/restore...`；另有丢失上下文期间换片不报伪纹理上限、恢复后继续的用例。第二轮起 rAF 的 `videoFps` 在有可用总帧/丢帧计数时以其增量封顶，无可靠计数时标注估算并且不驱动自动升档。
 - [x] **特殊错误分支**：`NotAllowedError` play 拒绝显示轻触播放并可恢复（只有元数据、首帧未到时也保留可点入口）；坏 MP4 显示可操作错误并返回首页；将测试实例的 `maxTextureSize` 设为 512 模拟源纹理超上限，出现“源视频超过纹理上限/降低 Canvas 输出画质不会解决”的文案；注入 WebGL `OUT_OF_MEMORY` 时暂停/停调度/释放纹理/显示“显存不足”与“重试渲染”，恢复 GL 后点重试可恢复出帧。
   - 证据：`play() rejection...`、`WebGL OUT_OF_MEMORY...`、`VRFlow-review.test.mjs` 的 B/C；`audio-only.mp4` 实测提示“没有可显示的视频画面”而非纹理上限。**模拟纹理上限/显存失败只验证提示与生命周期分支，不是 8K 解码、GPU 或真机内存实测。**
 - [x] **调试面板与时间口径**：默认隐藏；启用后显示真实源尺寸/编码/容器 fps/rVFC 实测 fps/渲染 FPS/视频新帧 FPS/视角重绘 FPS/丢帧/Canvas/WebGL 版本/纹理上限/投影、姿态、上传与着色 CPU 提交 EMA/纹理计数/帧回调/瓶颈提示；GPU 明确显示“不可用（本项目未接入 GPU 计时）”，不把 CPU 提交时间冒充 GPU；自动画质只按视频新帧交付率与输出负载决定，解码/源上传瓶颈窗口保持中性。证据：`Debug panel is hidden by default...`、`tests/unit/performance.test.mjs`、`VRFlow-review.test.mjs` 的 H。
@@ -45,6 +45,21 @@
 - [x] **H 自动画质**：30fps 视频仅 10 次新帧/s + 50 次相机重绘/秒连续 5 窗口不再升档；`videoFps`/`redrawFps` 分开，governor 解码/上传限制窗口中性。
 
 自动化命令与最终结果见 [PROGRESS.md](PROGRESS.md)：修复后 `node --test VRFlow-review.test.mjs` 9/9、`npm test` 中 48 项单测 + 26 项浏览器用例全部通过；修复前审查回归为 0/9。实际结果以最后一次命令输出为准（每次改动重跑）。独立复核的 7 条发现及修复记录见 PROGRESS.md 阶段 4。
+
+## 审查报告回归（阶段 6，1.0.2）
+
+- [x] **I 加载期不覆盖记录**：读 `getRecord` 被阻塞时返回首页（随附回归）或切换文件/隐藏页面（新增浏览器用例），IndexedDB 里的原记录保持 12 s / yaw 35° / 有声；旧异步读取释放后不改变新文件资格。正常恢复后改 yaw 22° / 1.5 s 再返回会保存新值。
+  - 证据：`VRFlow-review-2.test.mjs` I、`tests/browser/review2.test.mjs` 保存资格用例。
+- [x] **J 起播位置**：新片在 1.8 s 记录延迟下首次成功上传时间 <0.5 s；2 s 短片在 3 s 延迟下预播已暂停、未 `ended`、首次上传 <0.5 s；保存位置续播首帧命中约 12 s；片尾记录归零并从 0 重开。既有保存静音、自动播放被拒轻触重试用例继续通过。
+  - 证据：`VRFlow-review-2.test.mjs` J、`tests/browser/review2.test.mjs` 起播用例、`VRFlow-review.test.mjs` A/B。
+- [x] **K 首帧后的持续 GL 错误**：成功上传 ≥2 帧后把 `texSubImage2D` 偏移设为越界，2.5 s 内进入 `errorActive=true`、媒体暂停、`pipelineActive=false` 并给出重试；失败上传不再计入成功帧；上下文丢失仍只走“图形上下文恢复中…”提示。
+  - 证据：`VRFlow-review-2.test.mjs` K、`tests/browser/core.test.mjs` 上下文丢失/恢复用例。**GL 错误为测试注入，不是正常片源或真实显存耗尽。**
+- [x] **L 唤醒锁生命周期**：注入上传异常后已取得的模拟锁 `release()` 被调用且 `wakeLock` 清空；异步申请在错误/暂停后迟到返回时也会立即释放（新增用例）。
+  - 证据：`VRFlow-review-2.test.mjs` L、`tests/browser/review2.test.mjs` 迟到锁用例。**为模拟锁，真机按系统设置自动锁屏未测。**
+- [x] **M rAF 兼容统计**：禁用 rVFC、30 fps 片 0.5× 播放 2.2 s，`stats.videoFps` 不超过实际总帧速率 +2 fps；无 `getVideoPlaybackQuality` 时 `videoFpsEstimated=true`，调试面板显示“rAF 估算，帧计数不可用”，且不驱动 auto 升档；暂停 seek 强制重绘与 rVFC 主路径未变。
+  - 证据：`VRFlow-review-2.test.mjs` M、`tests/browser/review2.test.mjs` 估算用例、`tests/browser/core.test.mjs` rAF 回退用例。
+
+自动化命令与最终结果见 [PROGRESS.md](PROGRESS.md)：修复后第二轮 `node --test VRFlow-review-2.test.mjs` **5/5**（修复前 0/5）、旧回归 **9/9**、`npm test` **48 单测 + 30 浏览器用例全部通过**。版本与 Service Worker 缓存统一为 **1.0.2**。上述均为 Windows 11 + Chrome 159 headless SwiftShader 桌面结果；无新增真机结论。
 
 ## 真机待测（未执行，不算通过）
 

@@ -68,6 +68,12 @@ const ELEMENT_IDS = [
   'confirmCancelBtn', 'confirmAcceptBtn',
 ];
 
+// The muted pre-roll only preserves the autoplay permission granted by the
+// file-opening gesture. It is never shown as formal playback: it is bounded
+// and stopped before the real start position is applied.
+const PREPLAY_LIMIT_MS = 350;
+const SEEK_SETTLE_TIMEOUT_MS = 2000;
+
 function formatTime(seconds) {
   const value = Number(seconds);
   if (!Number.isFinite(value) || value <= 0) return '00:00';
@@ -154,6 +160,11 @@ class VrFlowApp {
     this.dragDepth = 0;
     this.autosaveSuppressed = false;
     this.saveTimer = null;
+    this.saveReady = false;
+    this.saveReadyGeneration = 0;
+    this.preplayTimer = null;
+    this.autoplayBlocked = false;
+    this.formalStartPending = false;
     this.hideTimer = null;
     this.smoothingRaf = null;
     this.layoutRaf = null;
@@ -165,6 +176,7 @@ class VrFlowApp {
     this.stats = {
       fps: 0,
       videoFps: 0,
+      videoFpsEstimated: false,
       redrawFps: 0,
       uploadsPerSecond: 0,
       uploadMsEma: 0,
@@ -184,6 +196,7 @@ class VrFlowApp {
     this.renderer = null;
     this.rendererFatalError = null;
     this.wakeLock = null;
+    this.wakeLockRequestPending = false;
     this.lastLockedHintAt = 0;
     this.pendingFormatFocus = false;
     this.sourceIsPlayingBeforeHidden = false;
@@ -439,6 +452,8 @@ class VrFlowApp {
     }
     this.media.addEventListener('playrejected', (event) => {
       if (!this.isCurrentEvent(event)) return;
+      this.autoplayBlocked = true;
+      this.formalStartPending = false;
       this.needsPlayGesture = true;
       this.updatePlaybackUi();
     });
@@ -826,7 +841,8 @@ class VrFlowApp {
       ['源帧率（容器）', containerFps ? `${containerFps.toFixed(3)} fps` : '不可用'],
       ['源帧率（实测）', sourceFpsText],
       ['渲染 FPS', `${this.stats.fps.toFixed(1)} fps`],
-      ['视频新帧', `${this.stats.videoFps.toFixed(1)} fps（rVFC/rAF 上传）`],
+      ['视频新帧', `${this.stats.videoFps.toFixed(1)} fps（${this.stats.videoFpsEstimated
+        ? 'rAF 估算，帧计数不可用' : 'rVFC/rAF 帧计数'}）`],
       ['视角重绘', `${this.stats.redrawFps.toFixed(1)} fps（相机/UI 重绘）`],
       ['解码丢帧', droppedText],
       ['Canvas 尺寸', canvasSize],
@@ -1070,7 +1086,12 @@ class VrFlowApp {
     this.loading = false;
     this.buffering = false;
     this.needsPlayGesture = false;
+    this.formalStartPending = false;
+    this.clearPreplayTimer();
     try { this.media?.pause(); } catch { /* not ready */ }
+    // The pause event is filtered once errorActive is set, so a fatal render
+    // error must release the screen wake lock directly.
+    this.releaseWakeLock();
     this.scheduler?.stop();
     this.pipelineActive = false;
     this.stopStatsLoop();
@@ -1127,6 +1148,14 @@ class VrFlowApp {
     }
     if (this.playerActive) this.saveRecordNow('switch');
     this.clearSaveTimer();
+    this.clearPreplayTimer();
+    // A new opening starts a fresh eligibility epoch. Any late continuation
+    // from an older generation can no longer make this file's temporary
+    // (muted, initial-view) state eligible for saving.
+    this.saveReady = false;
+    this.saveReadyGeneration = 0;
+    this.autoplayBlocked = false;
+    this.formalStartPending = false;
     this.autosaveSuppressed = false;
     this.stopPipeline();
     if (this.smoothingRaf !== null) {
@@ -1193,6 +1222,7 @@ class VrFlowApp {
     this.media.setPlaybackRate(DEFAULT_STATE.playbackRate);
     this.media.setLoop(DEFAULT_STATE.loop);
     this.media.play();
+    this.schedulePreplayPause(generation);
 
     try {
       const identityPromise = makeFileIdentity(file);
@@ -1230,22 +1260,40 @@ class VrFlowApp {
         });
       }
       this.snapSmoothToState();
-      this.media.setPlaybackRate(this.state.playbackRate);
-      this.media.setLoop(this.state.loop);
       this.dom.speedSelect.value = String(this.state.playbackRate);
       this.syncControls();
       this.updateDetectionUi();
       this.updateDurationUi();
 
+      // Formal playback always starts at a definite position: the validated
+      // saved position, or exactly 0 for a new / completed / missing record.
+      // Stop the bounded muted pre-roll and settle the seek first; nothing is
+      // uploaded or unmuted until that position is final.
       let startAt = 0;
-      if (record && record.position > 0.25) {
-        const duration = this.media.duration;
-        if (duration > 0) startAt = Math.min(record.position, Math.max(0, duration - 0.5));
-        if (startAt > 0) this.media.seek(startAt);
+      if (record) {
+        const saved = Number(record.position);
+        if (Number.isFinite(saved) && saved > 0.25) {
+          const duration = this.media.duration;
+          startAt = duration > 0 ? Math.min(saved, Math.max(0, duration - 0.5)) : saved;
+        }
       }
-      // The record has now been verified, its position seek has been issued
-      // and the saved mute choice is known. Only now may sound resume.
+      await this.positionAtStart(generation, startAt);
+      if (generation !== this.currentGeneration || !this.playerActive) return;
+
+      // Restore playback options and sound only after the position is final.
+      this.media.setPlaybackRate(this.state.playbackRate);
+      this.media.setLoop(this.state.loop);
       this.media.setMuted(this.state.muted);
+      // The old record has been read, validated and applied, and the opening
+      // position is final. Until here every save path must be a no-op.
+      this.saveReady = true;
+      this.saveReadyGeneration = generation;
+      this.formalStartPending = true;
+      if (!this.autoplayBlocked && this.needsPlayGesture) {
+        // "ended" may have fired during the bounded muted pre-roll, not from
+        // a user-visible finish. The explicit restart above resets that state.
+        this.needsPlayGesture = false;
+      }
 
       const rendererReady = await this.ensureRendererReady();
       if (generation !== this.currentGeneration || !this.playerActive) return;
@@ -1289,6 +1337,7 @@ class VrFlowApp {
       if (this.dom.video.readyState >= 2) {
         this.startPipeline();
       }
+      this.startFormalPlaybackIfReady();
       this.updatePlaybackUi();
       if (record) {
         this.showToast(fromResume
@@ -1312,6 +1361,70 @@ class VrFlowApp {
         );
       }
     }
+  }
+
+  schedulePreplayPause(generation) {
+    this.clearPreplayTimer();
+    this.preplayTimer = setTimeout(() => {
+      this.preplayTimer = null;
+      if (generation !== this.currentGeneration || !this.playerActive || !this.loading) return;
+      if (this.media.playing) this.media.pause();
+    }, PREPLAY_LIMIT_MS);
+  }
+
+  clearPreplayTimer() {
+    if (this.preplayTimer !== null) {
+      clearTimeout(this.preplayTimer);
+      this.preplayTimer = null;
+    }
+  }
+
+  async positionAtStart(generation, startAt) {
+    const video = this.dom.video;
+    const target = Math.max(0, Number(startAt) || 0);
+    this.clearPreplayTimer();
+    this.media.pause();
+    if (generation !== this.currentGeneration || !this.playerActive) return false;
+    const current = Number(video.currentTime) || 0;
+    if (!video.seeking && !video.ended && Math.abs(current - target) < 0.01) return true;
+    if (!this.media.seek(target)) {
+      // A saved position that cannot be applied must never silently leave the
+      // arbitrary pre-roll position in place.
+      if (target > 0) this.media.seek(0);
+      return false;
+    }
+    await new Promise((resolve) => {
+      let timer = null;
+      const finish = () => {
+        if (timer !== null) clearTimeout(timer);
+        timer = null;
+        this.media.removeEventListener('seeked', onSeeked);
+        this.media.removeEventListener('close', onAborted);
+        this.media.removeEventListener('sourcechange', onAborted);
+        resolve();
+      };
+      const onSeeked = (event) => {
+        if (event.detail?.generation === generation) finish();
+      };
+      const onAborted = (event) => {
+        if (event.detail?.generation !== generation) finish();
+      };
+      this.media.addEventListener('seeked', onSeeked);
+      this.media.addEventListener('close', onAborted);
+      this.media.addEventListener('sourcechange', onAborted);
+      timer = setTimeout(finish, SEEK_SETTLE_TIMEOUT_MS);
+    });
+    return true;
+  }
+
+  startFormalPlaybackIfReady() {
+    if (!this.formalStartPending) return false;
+    if (!this.playerActive || this.errorActive || this.autoplayBlocked) return false;
+    if (!this.pipelineActive || !this.pipelineReady || this.loading) return false;
+    if (this.needsPlayGesture) return false;
+    this.formalStartPending = false;
+    this.media.play();
+    return true;
   }
 
   async probeWithoutBlocking(file, generation) {
@@ -1357,6 +1470,11 @@ class VrFlowApp {
     } else {
       this.clearSaveTimer();
     }
+    this.clearPreplayTimer();
+    this.saveReady = false;
+    this.saveReadyGeneration = 0;
+    this.formalStartPending = false;
+    this.autoplayBlocked = false;
     this.stopPipeline();
     if (this.smoothingRaf !== null) {
       cancelAnimationFrame(this.smoothingRaf);
@@ -1397,6 +1515,7 @@ class VrFlowApp {
     this.stats = {
       fps: 0,
       videoFps: 0,
+      videoFpsEstimated: false,
       redrawFps: 0,
       uploadsPerSecond: 0,
       uploadMsEma: 0,
@@ -1458,15 +1577,24 @@ class VrFlowApp {
     const dt = Math.max(0.05, (now - prev.time) / 1000);
     const fps = Math.max(0, (m.framesRendered - prev.frames) / dt);
     const uploadsPerSecond = Math.max(0, (m.frameUploads - prev.uploads) / dt);
-    // New decoded video frames are counted separately from camera/UI redraws.
-    // `fps` stays the raw rendered-frame count; the auto-quality governor only
-    // consumes the actual new-frame delivery rate.
-    const videoFps = uploadsPerSecond;
-    const redrawFps = Math.max(0, fps - videoFps);
     const quality = this.readVideoQuality();
     const droppedFrames = quality ? quality.droppedVideoFrames : null;
     const droppedDelta = quality && prev.dropped !== null
       ? Math.max(0, quality.droppedVideoFrames - prev.dropped) : null;
+    // New decoded video frames are counted separately from camera/UI redraws.
+    // `fps` stays the raw rendered-frame count; the auto-quality governor only
+    // consumes the actual new-frame delivery rate.
+    const videoFpsEstimated = Boolean(this.scheduler?.frameRateEstimated);
+    let videoFps = uploadsPerSecond;
+    const totalDelta = quality && prev.total !== null
+      ? Math.max(0, quality.totalVideoFrames - prev.total) : null;
+    if (!videoFpsEstimated && totalDelta !== null) {
+      // Uploads in one timing window can at most outnumber newly decoded frames
+      // by a boundary sample (1 fps tolerance); never let duplicates inflate
+      // the reported new-frame rate and the auto-quality governor's input.
+      videoFps = Math.min(videoFps, totalDelta / dt + 1);
+    }
+    const redrawFps = Math.max(0, fps - videoFps);
     const expectedFps = expectedRenderFps(
       this.probe?.fps || this.sourceFps, this.state.playbackRate, 60,
     );
@@ -1488,6 +1616,7 @@ class VrFlowApp {
     this.stats = {
       fps,
       videoFps,
+      videoFpsEstimated,
       redrawFps,
       uploadsPerSecond,
       uploadMsEma: m.uploadMsEma,
@@ -1504,7 +1633,8 @@ class VrFlowApp {
       dropped: droppedFrames,
       total: quality ? quality.totalVideoFrames : null,
     };
-    if (this.state.quality === 'auto' && this.pipelineActive && this.media.playing && expectedFps
+    if (!videoFpsEstimated && this.state.quality === 'auto' && this.pipelineActive
+      && this.media.playing && expectedFps
       && quality && droppedDelta !== null) {
       const result = this.governor.observe({
         fps: videoFps,
@@ -1541,6 +1671,7 @@ class VrFlowApp {
     }
     this.updateBusyUi();
     this.updatePlaybackUi();
+    this.startFormalPlaybackIfReady();
   }
 
   stopPipeline() {
@@ -1811,6 +1942,8 @@ class VrFlowApp {
         break;
       case 'play':
         this.needsPlayGesture = false;
+        this.autoplayBlocked = false;
+        this.formalStartPending = false;
         if (this.state.abEnabled && this.maybeEnforceAB(true)) {
           // Seeking to A before the first frame of this play attempt.
         }
@@ -1911,15 +2044,29 @@ class VrFlowApp {
   }
 
   async acquireWakeLock() {
-    if (!('wakeLock' in navigator) || document.hidden || this.wakeLock) return;
+    if (!('wakeLock' in navigator) || document.hidden || this.wakeLock
+      || this.wakeLockRequestPending || this.errorActive || !this.playerActive) return;
+    const generation = this.currentGeneration;
+    this.wakeLockRequestPending = true;
     try {
       const lock = await navigator.wakeLock.request('screen');
+      // The request is asynchronous: the file may have changed, playback may
+      // have paused or a fatal error may have arrived while it was pending.
+      // Never keep a late lock in those cases.
+      const stillWanted = this.playerActive && generation === this.currentGeneration
+        && !document.hidden && this.media.playing && !this.errorActive && !this.wakeLock;
+      if (!stillWanted) {
+        try { await lock.release(); } catch { /* already released */ }
+        return;
+      }
       this.wakeLock = lock;
       lock.addEventListener('release', () => {
         if (this.wakeLock === lock) this.wakeLock = null;
       });
     } catch {
       // Wake Lock is an optional enhancement.
+    } finally {
+      this.wakeLockRequestPending = false;
     }
   }
 
@@ -2241,8 +2388,13 @@ class VrFlowApp {
 
   /* ---------- Records and storage ---------- */
 
+  canSaveCurrent() {
+    return Boolean(this.playerActive && this.currentIdentity && this.saveReady
+      && this.saveReadyGeneration === this.currentGeneration && !this.autosaveSuppressed);
+  }
+
   scheduleSave(reason = 'config') {
-    if (this.autosaveSuppressed || !this.playerActive || !this.currentIdentity) return;
+    if (!this.canSaveCurrent()) return;
     if (reason === 'time') this.lastAutoSaveAt = performance.now();
     this.clearSaveTimer();
     this.saveTimer = setTimeout(() => {
@@ -2260,11 +2412,12 @@ class VrFlowApp {
 
   async saveRecordNow(reason = 'manual') {
     this.clearSaveTimer();
-    if (!this.playerActive || !this.currentIdentity || this.autosaveSuppressed) return false;
+    if (!this.canSaveCurrent()) return false;
     if (!this.storeAvailable || !this.store.available) {
       this.reportStorageFailure();
       return false;
     }
+    const generation = this.currentGeneration;
     const duration = this.media.duration || 0;
     let position = Number(this.dom.video.currentTime) || 0;
     if (duration > 1 && position >= duration - 0.5) position = 0;
@@ -2285,8 +2438,12 @@ class VrFlowApp {
       return false;
     }
     this.storageFailed = false;
-    this.currentRecord = record;
-    this.updateStorageUi();
+    // IndexedDB may resolve after a new file has started opening. The older
+    // snapshot was valid when written, but it must not describe the new file.
+    if (generation === this.currentGeneration && this.playerActive) {
+      this.currentRecord = record;
+      this.updateStorageUi();
+    }
     return true;
   }
 
@@ -2390,6 +2547,7 @@ class VrFlowApp {
           ...app.state,
           smooth: { ...app.smooth },
           playerActive: app.playerActive,
+          saveReady: app.saveReady,
           loading: app.loading,
           buffering: app.buffering,
           errorActive: app.errorActive,

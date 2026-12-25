@@ -6,6 +6,10 @@ function abortError(message = '视频源已切换') {
 
 const FRAME_INFO = Object.freeze({ captured: false });
 const CAPTURE_INFO = Object.freeze({ captured: true });
+// If the fallback frame counter exists but does not advance while the media
+// clock does, stop trusting it after this grace period and mark the rate as
+// an estimate instead of treating every rAF re-upload as a new video frame.
+const FALLBACK_COUNTER_GRACE_MS = 1000;
 
 /**
  * Local-only HTMLVideoElement wrapper. A File is exposed to the element as
@@ -223,6 +227,13 @@ export class FrameScheduler {
     this.captureId = null;
     this.renderId = null;
     this.lastFallbackTime = -1;
+    this.lastFallbackTotal = null;
+    this.lastFallbackDropped = null;
+    this.fallbackUseCounter = !this.hasRVFC;
+    this.fallbackStallSince = null;
+    // Only true when rAF fallback cannot count new frames reliably (no
+    // getVideoPlaybackQuality, or a counter that never advances).
+    this.frameRateEstimated = !this.hasRVFC;
     this._onVideoFrame = this._onVideoFrame.bind(this);
     this._onFallback = this._onFallback.bind(this);
     this._onCapture = this._onCapture.bind(this);
@@ -233,6 +244,13 @@ export class FrameScheduler {
     this.running = true;
     this.playing = Boolean(playing);
     this.lastFallbackTime = -1;
+    this.fallbackStallSince = null;
+    this.frameRateEstimated = !this.hasRVFC;
+    this.fallbackUseCounter = !this.hasRVFC;
+    if (!this.hasRVFC) {
+      this._resetFallbackCounter();
+      if (this.lastFallbackTotal !== null) this.frameRateEstimated = false;
+    }
     this.sync();
   }
 
@@ -310,11 +328,78 @@ export class FrameScheduler {
     this.fallbackId = requestAnimationFrame(this._onFallback);
   }
 
+  _readFrameQuality() {
+    try {
+      if (typeof this.video.getVideoPlaybackQuality === 'function') {
+        const quality = this.video.getVideoPlaybackQuality();
+        if (quality && Number.isFinite(quality.totalVideoFrames)) {
+          return {
+            total: Math.max(0, quality.totalVideoFrames),
+            dropped: Number.isFinite(quality.droppedVideoFrames)
+              ? Math.max(0, quality.droppedVideoFrames) : null,
+          };
+        }
+      }
+    } catch {
+      // The count is an optional accuracy improvement for the fallback path.
+    }
+    return null;
+  }
+
+  _resetFallbackCounter() {
+    const quality = this._readFrameQuality();
+    if (quality) {
+      this.lastFallbackTotal = quality.total;
+      this.lastFallbackDropped = quality.dropped;
+    } else {
+      this.lastFallbackTotal = null;
+      this.lastFallbackDropped = null;
+      this.fallbackUseCounter = false;
+      this.frameRateEstimated = true;
+    }
+    this.fallbackStallSince = null;
+  }
+
   _onFallback(now) {
     this.fallbackId = null;
     if (!this.running || !this.playing) return;
     const currentTime = this.video.currentTime;
     if (currentTime !== this.lastFallbackTime) {
+      // The media clock is continuous and can change between two presented
+      // pictures, so uploading on every time change is only a heuristic. Use
+      // the optional frame counter to qualify that rate (and mark it as an
+      // estimate when no trustworthy counter is available) instead of gating
+      // uploads directly: browsers may refresh the counter in coarse chunks,
+      // which would otherwise stall the picture between chunks.
+      if (this.fallbackUseCounter) {
+        const quality = this._readFrameQuality();
+        if (!quality) {
+          this.fallbackUseCounter = false;
+          this.frameRateEstimated = true;
+        } else if (this.lastFallbackTotal === null) {
+          this.lastFallbackTotal = quality.total;
+          this.lastFallbackDropped = quality.dropped;
+          this.fallbackStallSince = now;
+          this.frameRateEstimated = false;
+        } else {
+          const totalAdvanced = quality.total > this.lastFallbackTotal;
+          const droppedAdvanced = quality.dropped !== null && this.lastFallbackDropped !== null
+            && quality.dropped > this.lastFallbackDropped;
+          if (totalAdvanced || droppedAdvanced) {
+            this.lastFallbackTotal = quality.total;
+            if (quality.dropped !== null) this.lastFallbackDropped = quality.dropped;
+            this.fallbackStallSince = now;
+            this.frameRateEstimated = false;
+          } else if (this.fallbackStallSince === null) {
+            this.fallbackStallSince = now;
+          } else if (now - this.fallbackStallSince >= FALLBACK_COUNTER_GRACE_MS) {
+            // The API exists but its count does not move with the media clock.
+            // Stop polling it and mark the upload-derived rate as estimated.
+            this.fallbackUseCounter = false;
+            this.frameRateEstimated = true;
+          }
+        }
+      }
       this.lastFallbackTime = currentTime;
       this.onFrame(now, null, FRAME_INFO);
     }

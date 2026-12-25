@@ -1,4 +1,8 @@
 const BACKGROUND = [5 / 255, 8 / 255, 14 / 255, 1];
+// The first upload is verified synchronously. Later uploads are sampled at a
+// low fixed rate: synchronous gl.getError() on every frame is avoided on
+// mobile, while a persistent error still stops playback quickly.
+const GL_ERROR_CHECK_INTERVAL_MS = 500;
 
 const VERTEX_URL = new URL('./shaders/vertex.glsl', import.meta.url);
 const FRAGMENT_URL = new URL('./shaders/fragment.glsl', import.meta.url);
@@ -64,6 +68,7 @@ export class Renderer {
     this.sourceHeight = 0;
     this.sourceWithinLimit = false;
     this.firstUploadChecked = false;
+    this.lastErrorCheckAt = -Infinity;
     this.lastError = null;
     this.metrics = {
       texImage2DCalls: 0,
@@ -197,6 +202,7 @@ export class Renderer {
     this.sourceHeight = 0;
     this.sourceWithinLimit = false;
     this.firstUploadChecked = false;
+    this.lastErrorCheckAt = -Infinity;
     this.metrics.liveTextures = 0;
     this.contextLost = false;
     this.ready = true;
@@ -324,13 +330,25 @@ export class Renderer {
         gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, video,
       );
       this.metrics.texSubImage2DCalls += 1;
-      if (!this.firstUploadChecked) {
+      const checkingFirst = !this.firstUploadChecked;
+      if (checkingFirst || start - this.lastErrorCheckAt >= GL_ERROR_CHECK_INTERVAL_MS) {
+        this.lastErrorCheckAt = start;
         const error = gl.getError();
-        if (error !== gl.NO_ERROR) throw webglFailure(`WebGL 视频上传失败（错误 ${error}）`, error);
+        if (error !== gl.NO_ERROR) {
+          if (gl.isContextLost() || error === gl.CONTEXT_LOST_WEBGL) {
+            // The context-loss event owns this path; it is not an upload
+            // failure and must not show a misleading renderer error card.
+            this.firstUploadChecked = false;
+            result.reason = 'context';
+            return result;
+          }
+          this.firstUploadChecked = false;
+          throw webglFailure(`WebGL 视频上传或渲染失败（错误 ${error}）`, error);
+        }
         // Only mark the upload path verified after it really succeeded. A
         // failed first attempt must keep checking the next attempt instead of
         // silently accepting a broken texture forever.
-        this.firstUploadChecked = true;
+        if (checkingFirst) this.firstUploadChecked = true;
       }
     } catch (error) {
       this.lastError = error;
