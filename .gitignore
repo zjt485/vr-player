@@ -1,0 +1,12 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+*.mp4
+*.mov
+*.mkv
+*.webm
+*.m4v
+*.hevc
+*.key
+*.pem
