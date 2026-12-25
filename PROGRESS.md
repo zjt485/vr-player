@@ -221,9 +221,9 @@
 | `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs VRFlow-review-3.test.mjs VRFlow-review-4.test.mjs` | 24 通过，0 失败 | 第一至四轮 A–W 回归；旧断言未删减/放宽 |
 | `node --test VRFlow-review-2.test.mjs` | 5 通过，0 失败 | 第二轮审查 I–M 回归；修复前基线 0/5 |
 | `node --test VRFlow-review.test.mjs` | 9 通过，0 失败 | 审查报告 A–H/D2 回归；修复前基线 0/9 |
-| `npm run test:unit` | 63 通过，0 失败 | Node；纯 CPU/数学/Panini/Stereographic/4 鱼眼模型/校准/探测/记录/策略 |
-| `npm test` / `test:browser` | 63 单测 + 56 浏览器用例通过，0 失败 | Windows 11 Chrome；测试服务器 `/vr-player/`（含 `projections-v11` 新增 E2E） |
-| `node --test VRFlow-review-6.test.mjs` | 9 通过，0 失败 | 第六轮独立评审回归；修复前基线 2/8 |
+| `npm run test:unit` | 68 通过，0 失败 | Node；含 Panini/Stereographic/4 鱼眼模型/校准/探测/记录/策略 + `fast-seek` 同步点与定位策略 |
+| `npm test` / `test:browser` | 68 单测 + 57 浏览器用例通过，0 失败 | Windows 11 Chrome；测试服务器 `/vr-player/`（含 `projections-v11` 与 `fast-seek`） |
+| `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs VRFlow-review-3.test.mjs VRFlow-review-4.test.mjs VRFlow-review-6.test.mjs` | 33 通过，0 失败 | 第一至四轮 + 第六轮独立评审全量回归 |
 | Edge 159 核心子集 | 3 通过，0 失败（阶段 6 曾重跑；阶段 7、8 未重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
 | `npm run test:fixtures` | 已有合成视频时跳过编码；`--force` 可重生成 | FFmpeg libx264/aac；样本非用户媒体 |
 | 人工/独立复核 | 第四轮 T–W 已按上文修复并回归；关闭 IndexedDB 连接/长错误/seek 拒绝/首帧停滞/页面隐藏为测试注入或模拟，无伪造真机结论 | 尚未真机 |
@@ -232,3 +232,12 @@
 
 - 交付入口：[README.md](README.md)、[index.html](index.html)、[ARCHITECTURE.md](ARCHITECTURE.md)、[TESTING.md](TESTING.md)、[sw.js](sw.js)、[manifest.webmanifest](manifest.webmanifest)、[.nojekyll](.nojekyll)，源码在 `js/`、`css/`、`assets/icons/`，测试和合成素材在 `tests/`。
 - 不修改仓库可见性、不自行启用 Pages、不上传用户媒体/密钥/本地记录；用户明确要求上传后，本轮代码提交并推送到现有 `origin/main`（不启用 Pages）。
+
+## 合入本地进度条定位分支（`codex/fast-local-seek` → `main` 1.1.0）
+
+已审查并合并 `origin/codex/fast-local-seek`（原基于 `36e1add` / 1.0.7）至 `main`（1.1.0）：
+- 保留 `js/mp4probe.js` 的 `stss`/`stts`/`ctts`/`elst` 稀疏关键帧索引与 `dragPosition`、`js/player.js` 的可选原生 `fastSeek`、`seekMode`（`auto`/`exact`/`fast`）持久化与设置项、以及已绘制帧轻量缩略图缓存（`scrubFrames`）。
+- 解决与 1.1.0 的冲突与细节整合：保持版本/SW 缓存为 `1.1.0`；将重复的 `#scrubPreview` 合并进单一 `#seekPreview` 气泡（优先命中 `scrubFrames` 零解码缓存，未命中时先隐藏旧画布再按条件回退到 4K 以下按需缩略图或纯时间预览）；保留 `beginSeekSettle` 超时自动重试与松手后立即显示“正在定位画面…”；补充 `glCanvas` 尺寸为 0 时的防除零守卫与 `failPlayback` 缓存清理。
+- 合入后在 Windows 11 Chrome 实测：`npm run test:unit` 68/68、`npm run test:browser` 57/57、全部 5 套评审回归 `VRFlow-review{,-2,-3,-4,-6}.test.mjs` 33/33，合计 158/158 通过，0 失败。
+- 8K 单独对照记录（源分支）：本地 7680×3840、12 fps、每秒一个关键帧、9 秒合成 H.264 MP4，横屏 932×430 DPR 3 暂停态 10 点交错测试，到 `seeked` 中位数 1578.5 ms → 948.5 ms，到 WebGL 绘制提交中位数 3060 ms → 2637 ms，最大关键帧偏差约 0.45 秒。
+- 剩余限制：仍缺少 iPhone Safari、主屏幕 PWA、长 HEVC、无 `stss` 媒体与原生 `fastSeek` 的真机实测。

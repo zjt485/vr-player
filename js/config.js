@@ -30,6 +30,7 @@ export const DEFAULT_STATE = Object.freeze({
   aspectMode: 'adaptive',
   framingMode: 'smart',
   quality: 'auto',
+  seekMode: 'auto',
   loop: false,
   abA: null,
   abB: null,
@@ -168,7 +169,7 @@ export const PERSISTED_CONFIG_KEYS = Object.freeze([
   'hfov', 'yaw', 'pitch', 'roll',
   'lensModel', 'lensFov', 'lensCenterX', 'lensCenterY', 'lensRadius', 'lensCrop',
   'offsetX', 'offsetY', 'imageRotation', 'eyeCalib', 'sensitivity', 'aspectMode', 'framingMode',
-  'quality', 'loop', 'abA', 'abB',
+  'quality', 'seekMode', 'loop', 'abA', 'abB',
   'abEnabled', 'vr180Limit', 'viewLocked', 'muted', 'playbackRate',
 ]);
 

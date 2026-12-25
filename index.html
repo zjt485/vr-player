@@ -150,7 +150,7 @@
             <span id="currentTime" class="time-label">00:00</span>
             <div class="timeline-wrap">
               <div id="seekPreview" class="seek-preview" hidden aria-hidden="true">
-                <canvas id="seekThumbCanvas" class="seek-thumb-canvas" width="128" height="72" hidden></canvas>
+                <canvas id="seekThumbCanvas" class="seek-thumb-canvas" width="160" height="90" hidden></canvas>
                 <span id="seekPreviewTime" class="seek-preview-time">00:00</span>
                 <span id="seekPreviewNote" class="seek-preview-note" hidden></span>
               </div>
@@ -425,6 +425,15 @@
                   <option value="fill">铺满舞台（横屏）</option>
                 </select>
               </label>
+              <label class="field-row" for="seekMode">
+                <span>进度条定位</span>
+                <select id="seekMode">
+                  <option value="auto">自动（4K 以上就近定位）</option>
+                  <option value="exact">精准（按指定时间）</option>
+                  <option value="fast">快速（允许偏差）</option>
+                </select>
+              </label>
+              <p class="field-help">自动模式为 4K 及以上视频选择半秒内的关键帧；快速模式放宽至 1 秒，无索引时由浏览器快速定位。拖动优先显示已播放过的画面缓存，4K 以下支持按需缩略图。</p>
               <label class="field-row" for="qualitySelect">
                 <span>画质</span>
                 <select id="qualitySelect">

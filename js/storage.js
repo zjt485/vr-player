@@ -106,6 +106,7 @@ export function sanitizeConfig(candidate) {
   if (Object.hasOwn(ASPECT_LABELS, source.aspectMode)) config.aspectMode = source.aspectMode;
   if (Object.hasOwn(FRAMING_LABELS, source.framingMode)) config.framingMode = source.framingMode;
   if (Object.hasOwn(QUALITY_LABELS, source.quality)) config.quality = source.quality;
+  if (['auto', 'exact', 'fast'].includes(source.seekMode)) config.seekMode = source.seekMode;
 
   const numeric = (value, fallback, min, max) => {
     const n = Number(value);
