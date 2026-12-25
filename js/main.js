@@ -146,6 +146,8 @@ class VrFlowApp {
     this.currentGeneration = 0;
     this.detection = null;
     this.probe = null;
+    this.probeGeneration = 0;
+    this.formatManual = false;
     this.sourceWidth = 0;
     this.sourceHeight = 0;
     this.sourceFps = null;
@@ -395,9 +397,11 @@ class VrFlowApp {
     window.addEventListener('blur', finishSeekDrag);
 
     d.projectionSelect.addEventListener('change', () => {
+      this.formatManual = true;
       this.applyConfigPatch({ projection: d.projectionSelect.value });
     });
     d.layoutSelect.addEventListener('change', () => {
+      this.formatManual = true;
       this.applyConfigPatch({ layout: d.layoutSelect.value });
     });
     d.viewModeSelect.addEventListener('change', () => {
@@ -405,7 +409,10 @@ class VrFlowApp {
     });
     for (const input of d.eyeInputs) {
       input.addEventListener('change', () => {
-        if (input.checked) this.applyConfigPatch({ eye: input.value });
+        if (input.checked) {
+          this.formatManual = true;
+          this.applyConfigPatch({ eye: input.value });
+        }
       });
     }
     d.hfovRange.addEventListener('input', () => this.setView({ hfov: Number(d.hfovRange.value) }, { immediate: true }));
@@ -872,13 +879,19 @@ class VrFlowApp {
       && s.layout === detection.layout
       && s.eye === (detection.eye || 'left');
     let badge = `${projectionLabel(s.projection)} · ${layoutLabel(s.layout)}`;
-    if (!matches) badge += ' · 手动';
+    if (!matches) badge += this.formatManual ? ' · 手动' : ' · 有新建议';
     else if (detection.confidence === 'uncertain') badge += ' · 不确定';
     d.formatBadge.textContent = badge;
-    d.formatBadge.dataset.confidence = matches ? detection.confidence : 'manual';
+    d.formatBadge.dataset.confidence = matches
+      ? detection.confidence
+      : (this.formatManual ? 'manual' : 'uncertain');
     d.formatBadge.title = detection.reasons.join('；') || '当前格式';
-    d.detectionConfidence.textContent = matches ? confidenceLabel(detection.confidence) : '手动覆盖';
-    d.detectionConfidence.dataset.confidence = matches ? detection.confidence : 'manual';
+    d.detectionConfidence.textContent = matches
+      ? confidenceLabel(detection.confidence)
+      : (this.formatManual ? '手动覆盖' : '有新建议');
+    d.detectionConfidence.dataset.confidence = matches
+      ? detection.confidence
+      : (this.formatManual ? 'manual' : 'uncertain');
     d.detectionSummary.textContent = `自动建议：${projectionLabel(detection.projection)} · ${layoutLabel(detection.layout)}`;
     d.detectionReasons.textContent = detection.reasons.join('；') || '没有额外线索';
     d.applySuggestionBtn.hidden = matches;
@@ -886,6 +899,7 @@ class VrFlowApp {
 
   applyDetectionSuggestion() {
     if (!this.detection) return;
+    this.formatManual = false;
     this.applyConfigPatch({
       projection: this.detection.projection,
       layout: this.detection.layout,
@@ -1299,6 +1313,8 @@ class VrFlowApp {
     this.sourceFps = null;
     this.lastMediaTime = null;
     this.probe = null;
+    this.probeGeneration = 0;
+    this.formatManual = false;
     this.detection = null;
     this.currentRecord = null;
     this.currentIdentity = null;
@@ -1346,12 +1362,20 @@ class VrFlowApp {
     try {
       const identityPromise = makeFileIdentity(file);
       const metadataPromise = this.media.waitForMetadata(generation);
+      // Exactly one MP4 metadata probe task per file open. Never spawn a second
+      // probe later in finishResumeStart(); if it resolves after the 400ms gate,
+      // refresh detection/UI without disrupting active playback.
+      this.probeGeneration = generation;
       const probePromise = probeMp4(file).catch(() => ({
         container: null, codec: null, fps: null, spatial: null, reason: '不可用（探测失败）',
       }));
+      let probeTimedOut = false;
       const boundedProbe = Promise.race([
         probePromise,
-        new Promise((resolve) => setTimeout(() => resolve(null), 400)),
+        new Promise((resolve) => setTimeout(() => {
+          probeTimedOut = true;
+          resolve(null);
+        }, 400)),
       ]);
       const [identity, , earlyProbe] = await Promise.all([identityPromise, metadataPromise, boundedProbe]);
       if (generation !== this.currentGeneration || !this.playerActive) return;
@@ -1362,7 +1386,7 @@ class VrFlowApp {
         probePromise.then((result) => {
           if (generation !== this.currentGeneration || !this.playerActive) return;
           this.probe = result;
-          if (this.debugVisible()) this.updateDebugPanel();
+          this.handleLateProbeResult(generation, file, result);
         });
       }
 
@@ -1419,13 +1443,50 @@ class VrFlowApp {
     }
   }
 
+  handleLateProbeResult(generation, file, result) {
+    if (generation !== this.currentGeneration || !this.playerActive) return;
+    if (!(this.sourceWidth > 0 && this.sourceHeight > 0)) return;
+    const prev = this.detection;
+    this.detection = detectFormat({
+      name: file.name,
+      width: this.sourceWidth,
+      height: this.sourceHeight,
+      spatial: result?.spatial || null,
+    });
+    this.updateDetectionUi();
+    if (this.debugVisible()) this.updateDebugPanel();
+    const differsFromActive = this.state.projection !== this.detection.projection
+      || this.state.layout !== this.detection.layout;
+    const improved = !prev || prev.projection !== this.detection.projection
+      || prev.layout !== this.detection.layout || prev.confidence !== this.detection.confidence;
+    if (differsFromActive && improved && !this.formatManual
+      && (this.detection.confidence === 'strong' || this.detection.confidence === 'likely')) {
+      this.showToast(`已识别内嵌格式：${projectionLabel(this.detection.projection)} · ${layoutLabel(this.detection.layout)}，可在设置一键应用`);
+    }
+  }
+
   applyLoadedRecord(record) {
     this.beforeCinema = null;
     this.syncCinemaPresetUi();
     this.currentRecord = record || null;
     if (record) {
       this.state = sanitizeConfig(record.config);
+      const isManual = record.formatSource === 'manual' || Boolean(record.manual);
+      this.formatManual = isManual;
+      // An older auto-guessed record must not permanently lock out a newer
+      // reliable detection (e.g. embedded MP4 spatial metadata). Keep all user
+      // preferences (progress, mute, view angles, rate) and only upgrade the
+      // auto-detected format when the old record was automatic.
+      const reliableSuggestion = this.detection
+        && !this.detection.conflict
+        && (this.detection.confidence === 'strong' || this.detection.confidence === 'likely');
+      if (!isManual && reliableSuggestion) {
+        this.state.projection = this.detection.projection;
+        this.state.layout = this.detection.layout;
+        this.state.eye = this.detection.eye || 'left';
+      }
     } else {
+      this.formatManual = false;
       this.state = sanitizeConfig({
         ...DEFAULT_STATE,
         projection: this.detection.projection,
@@ -1511,7 +1572,6 @@ class VrFlowApp {
       this.pipelineReady = true;
       this.loading = false;
       this.contextLostUi = true;
-      if (!this.probe) this.probeWithoutBlocking(this.currentFile, generation);
       this.syncSeekBarDisabled();
       this.updateBusyUi();
       this.updatePlaybackUi();
@@ -1529,7 +1589,6 @@ class VrFlowApp {
     }
     this.renderer.setSourceSize(width, height);
     this.pipelineReady = true;
-    if (!this.probe) this.probeWithoutBlocking(this.currentFile, generation);
     this.updateDurationUi();
     this.updateDetectionUi();
     this.scheduleFirstFrameStallCheck(generation);
@@ -2900,14 +2959,11 @@ class VrFlowApp {
     if (duration > 1 && position >= duration - 0.5) position = 0;
     if (position < 0) position = 0;
     const config = extractPersistedConfig(this.state);
-    let manual = false;
-    if (this.detection && this.detection.eye) {
-      manual = config.projection !== this.detection.projection
-        || config.layout !== this.detection.layout
-        || config.eye !== this.detection.eye;
-    }
+    // Format provenance must reflect explicit user selection, never an
+    // inference from "current value differs from suggestion".
+    const manual = Boolean(this.formatManual);
     const record = makeRecord(this.currentIdentity, {
-      position, duration, config, manual, now: Date.now(),
+      position, duration, config, manual, formatSource: manual ? 'manual' : 'auto', now: Date.now(),
     });
     const ok = await this.store.saveRecord(record);
     if (!ok) {

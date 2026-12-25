@@ -148,8 +148,10 @@ export function makeRecord(identity, {
   duration = 0,
   config,
   manual = false,
+  formatSource = null,
   now = Date.now(),
 } = {}) {
+  const isManual = formatSource === 'manual' ? true : (formatSource === 'auto' ? false : Boolean(manual));
   return {
     id: identity.id,
     baseId: identity.baseId,
@@ -160,7 +162,8 @@ export function makeRecord(identity, {
     position: Number.isFinite(Number(position)) ? Math.max(0, Number(position)) : 0,
     duration: Number.isFinite(Number(duration)) ? Math.max(0, Number(duration)) : 0,
     config: extractPersistedConfig(config),
-    manual: Boolean(manual),
+    manual: isManual,
+    formatSource: isManual ? 'manual' : 'auto',
     updatedAt: now,
     version: APP_VERSION,
   };
@@ -169,6 +172,9 @@ export function makeRecord(identity, {
 export function sanitizeRecord(candidate) {
   if (!candidate || typeof candidate !== 'object' || typeof candidate.id !== 'string') return null;
   const config = sanitizeConfig(candidate.config);
+  const formatSource = candidate.formatSource === 'manual' || candidate.formatSource === 'auto'
+    ? candidate.formatSource
+    : (candidate.manual ? 'manual' : 'auto');
   return {
     id: candidate.id,
     baseId: typeof candidate.baseId === 'string' ? candidate.baseId : '',
@@ -179,7 +185,8 @@ export function sanitizeRecord(candidate) {
     position: Number.isFinite(Number(candidate.position)) ? Math.max(0, Number(candidate.position)) : 0,
     duration: Number.isFinite(Number(candidate.duration)) ? Math.max(0, Number(candidate.duration)) : 0,
     config,
-    manual: Boolean(candidate.manual),
+    manual: formatSource === 'manual',
+    formatSource,
     updatedAt: Number.isFinite(Number(candidate.updatedAt)) ? Number(candidate.updatedAt) : 0,
     version: typeof candidate.version === 'string' ? candidate.version : APP_VERSION,
   };

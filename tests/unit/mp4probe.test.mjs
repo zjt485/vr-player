@@ -58,6 +58,7 @@ test('probeMp4 parses st3d SBS-LR and sv3d equi VR180 bounds', async () => {
   assert.deepEqual(result.spatial, {
     projection: 'vr180',
     layout: 'sbs-lr',
+    customStereo: false,
     spherical: true,
     projType: 'equi',
     source: 'st3d / sv3d',
@@ -87,8 +88,26 @@ test('probeMp4 parses Google Spatial Media v1 GSpherical UUID XML', async () => 
   assert.deepEqual(result.spatial, {
     projection: 'vr360',
     layout: 'tb',
+    customStereo: false,
     spherical: true,
     projType: 'equirectangular',
     source: 'GSpherical',
   });
+});
+
+test('probeMp4 treats st3d mode 3 as custom stereo and ignores missing crop width', async () => {
+  const st3dCustom = box('st3d', Buffer.from([0, 0, 0, 0, 3]));
+  const customFile = makeFakeFile(buildMinimalMp4({ sampleEntryChildren: [st3dCustom] }));
+  const customRes = await probeMp4(customFile);
+  assert.equal(customRes.spatial.layout, null);
+  assert.equal(customRes.spatial.customStereo, true);
+
+  const partialXmp = `<rdf:RDF xmlns:GSpherical="http://ns.google.com/videos/1.0/spherical/">
+    <GSpherical:Spherical>true</GSpherical:Spherical>
+    <GSpherical:ProjectionType>equirectangular</GSpherical:ProjectionType>
+    <GSpherical:FullPanoWidthPixels>2048</GSpherical:FullPanoWidthPixels>
+  </rdf:RDF>`;
+  const partialFile = makeFakeFile(buildMinimalMp4({ trakChildren: [box('uuid', Buffer.alloc(16, 0xff), Buffer.from(partialXmp, 'utf8'))] }));
+  const partialRes = await probeMp4(partialFile);
+  assert.equal(partialRes.spatial.projection, 'vr360');
 });

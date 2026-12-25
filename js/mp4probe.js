@@ -92,9 +92,11 @@ function parseStsdEntry(data, box) {
 function parseSt3dLayout(data, box) {
   if (box.payloadEnd - box.payloadStart < 5) return null;
   const mode = data[box.payloadStart + 4];
-  if (mode === 0) return 'mono';
-  if (mode === 1) return 'tb';
-  if (mode === 2 || mode === 3) return 'sbs-lr';
+  if (mode === 0) return { layout: 'mono', customStereo: false };
+  if (mode === 1) return { layout: 'tb', customStereo: false };
+  if (mode === 2) return { layout: 'sbs-lr', customStereo: false };
+  // Mode 3 in Spherical Video V2 RFC is stereo_custom (not standard left/right).
+  if (mode === 3) return { layout: null, customStereo: true };
   return null;
 }
 
@@ -131,9 +133,12 @@ function parseGsphericalXml(text) {
   let projection = null;
   const projType = (tagValue('ProjectionType') || '').toLowerCase();
   if (!projType || projType === 'equirectangular') {
-    const croppedW = Number(tagValue('CroppedAreaImageWidthPixels'));
-    const fullW = Number(tagValue('FullPanoWidthPixels'));
-    if (Number.isFinite(croppedW) && Number.isFinite(fullW) && fullW > 0 && croppedW / fullW <= 0.6) {
+    const rawCroppedW = tagValue('CroppedAreaImageWidthPixels');
+    const rawFullW = tagValue('FullPanoWidthPixels');
+    const croppedW = rawCroppedW !== null ? Number(rawCroppedW) : NaN;
+    const fullW = rawFullW !== null ? Number(rawFullW) : NaN;
+    if (Number.isFinite(croppedW) && Number.isFinite(fullW)
+      && croppedW > 0 && fullW > 0 && croppedW <= fullW && croppedW / fullW <= 0.6) {
       projection = 'vr180';
     } else {
       projection = 'vr360';
@@ -149,6 +154,7 @@ function parseGsphericalXml(text) {
 
 function parseTrackSpatial(data, track, stsdEntry) {
   let layout = null;
+  let customStereo = false;
   let projection = null;
   let spherical = false;
   let projType = null;
@@ -160,7 +166,8 @@ function parseTrackSpatial(data, track, stsdEntry) {
       if (child.type === 'st3d') {
         const parsed = parseSt3dLayout(data, child);
         if (parsed) {
-          layout = parsed;
+          if (parsed.layout) layout = parsed.layout;
+          if (parsed.customStereo) customStereo = true;
           sources.push('st3d');
         }
       } else if (child.type === 'sv3d') {
@@ -193,10 +200,11 @@ function parseTrackSpatial(data, track, stsdEntry) {
     }
   }
 
-  if (!spherical && !layout) return null;
+  if (!spherical && !layout && !customStereo) return null;
   return {
     projection,
     layout,
+    customStereo,
     spherical,
     projType,
     source: [...new Set(sources)].join(' / ') || 'MP4',

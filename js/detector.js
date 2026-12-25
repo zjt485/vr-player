@@ -189,21 +189,52 @@ export function detectFormat({ name, width = 0, height = 0, spatial = null }) {
 
   let projection = parsed.projections.size === 1 ? [...parsed.projections][0] : null;
   let layout = parsed.layouts.size === 1 ? [...parsed.layouts][0] : null;
+  const filenameProjection = projection;
+  const filenameLayout = layout;
   const spatialSource = spatial?.source || 'MP4';
   let layoutFromSpatial = false;
   let projectionFromSpatial = false;
+  let metadataConflict = false;
+  let unsupportedMesh = false;
+  let customStereo = false;
+
   if (spatial && typeof spatial === 'object') {
-    if (!projection && (spatial.projection === 'vr180' || spatial.projection === 'vr360')) {
-      projection = spatial.projection;
+    const spatialProj = (spatial.projection === 'vr180' || spatial.projection === 'vr360')
+      ? spatial.projection : null;
+    const spatialLayout = (spatial.layout === 'mono' || spatial.layout === 'sbs-lr' || spatial.layout === 'tb')
+      ? spatial.layout : null;
+    customStereo = Boolean(spatial.customStereo);
+    const isMeshProj = spatial.projType === 'mshp' || spatial.projType === 'ytmp' || spatial.projType === 'cbmp';
+
+    if (spatialProj && filenameProjection && spatialProj !== filenameProjection) {
+      metadataConflict = true;
+      reasons.push(`文件名投影（${filenameProjection.toUpperCase()}）与 MP4 内嵌元数据（${spatialProj.toUpperCase()} · ${spatialSource}）冲突，请手动确认`);
+      alternatives.push(
+        spatialProj === 'vr360' ? 'VR360 · 单目 Mono' : 'VR180 · SBS LR',
+        filenameProjection === 'vr360' ? 'VR360 · 单目 Mono' : 'VR180 · SBS LR',
+      );
+    } else if (!projection && spatialProj) {
+      projection = spatialProj;
       projectionFromSpatial = true;
       reasons.push(`MP4 内嵌空间元数据（${spatialSource}）标明 ${projection === 'vr180' ? 'VR180' : 'VR360'}`);
-    } else if (spatial.spherical && !projection && (spatial.projType === 'ytmp' || spatial.projType === 'mshp')) {
-      projection = spatial.layout === 'sbs-lr' ? 'vr180' : 'vr360';
-      projectionFromSpatial = true;
-      reasons.push(`MP4 内嵌球面网格元数据（${spatialSource}）`);
+    } else if (spatial.spherical && isMeshProj) {
+      unsupportedMesh = true;
+      reasons.push(`检测到 MP4 网格投影标记（${spatial.projType} · ${spatialSource}），当前按标准球面近似，如画面变形请切鱼眼或原始对照`);
+      alternatives.push('等距鱼眼', '原始对照');
+      if (!projection) {
+        projection = spatialLayout === 'sbs-lr' ? 'vr180' : 'vr360';
+      }
     }
-    if (!layout && (spatial.layout === 'mono' || spatial.layout === 'sbs-lr' || spatial.layout === 'tb')) {
-      layout = spatial.layout;
+
+    if (customStereo) {
+      reasons.push(`检测到 MP4 自定义立体布局（st3d mode 3），无法直接判定左右切眼，请手动确认`);
+      alternatives.push('原始对照', '单目 Mono');
+    } else if (spatialLayout && filenameLayout && spatialLayout !== filenameLayout) {
+      metadataConflict = true;
+      reasons.push(`文件名布局（${filenameLayout}）与 MP4 内嵌布局（${spatialLayout} · ${spatialSource}）冲突，请手动确认`);
+      alternatives.push(spatialLayout, filenameLayout);
+    } else if (!layout && spatialLayout) {
+      layout = spatialLayout;
       layoutFromSpatial = true;
       reasons.push(`MP4 内嵌双目布局元数据（${spatialSource}）`);
     }
@@ -212,8 +243,8 @@ export function detectFormat({ name, width = 0, height = 0, spatial = null }) {
   const hadProjectionClue = Boolean(projection);
   let confidence = 'likely';
 
-  if (projection && !projectionFromSpatial) reasons.push(PROJECTION_REASON[projection]);
-  if (layout && !layoutFromSpatial) reasons.push(LAYOUT_REASON[layout]);
+  if (projection && !projectionFromSpatial && filenameProjection) reasons.push(PROJECTION_REASON[projection]);
+  if (layout && !layoutFromSpatial && filenameLayout) reasons.push(LAYOUT_REASON[layout]);
 
   if (projection && !layout) {
     const inferred = inferLayout(projection, aspect);
@@ -265,25 +296,27 @@ export function detectFormat({ name, width = 0, height = 0, spatial = null }) {
       reasons.push('缺少可靠的投影与布局线索，先按 VR180 · SBS LR 打开');
     }
   } else {
-    // Both explicit clues (filename and/or embedded spatial metadata) are present.
+    // Both projection and layout clues exist.
     confidence = 'strong';
-    // Embedded st3d/sv3d/GSpherical metadata explicitly defines stereo packing
-    // even for anamorphic or cropped VR180/VR360 encodes (e.g. 1920x1440 SBS).
-    const spatialConfirmed = layoutFromSpatial || projectionFromSpatial;
-    if (!spatialConfirmed && Number.isFinite(aspect) && projection && layout && !isConsistent(projection, layout, aspect)) {
+    const bothSpatial = projectionFromSpatial && layoutFromSpatial;
+    if (!bothSpatial && Number.isFinite(aspect) && projection && layout && !isConsistent(projection, layout, aspect)) {
       confidence = 'uncertain';
-      reasons.push(`宽高比 ${aspectName(aspect)} 与文件名格式不一致，请确认元数据是否可信`);
+      reasons.push(`宽高比 ${aspectName(aspect)} 与当前格式不一致，请确认元数据是否可信`);
     }
   }
 
-  const spatialConfirmed = layoutFromSpatial || projectionFromSpatial;
-  if (!spatialConfirmed && projection && layout && Number.isFinite(aspect)) {
+  const bothSpatial = projectionFromSpatial && layoutFromSpatial;
+  if (!bothSpatial && projection && layout && Number.isFinite(aspect)) {
     if (!isConsistent(projection, layout, aspect)) {
       if (!reasons.some((item) => item.includes('不一致'))) {
         reasons.push(`宽高比 ${aspectName(aspect)} 与当前格式不一致，请确认`);
       }
       confidence = 'uncertain';
     }
+  }
+
+  if (metadataConflict || unsupportedMesh || customStereo) {
+    confidence = 'uncertain';
   }
 
   return {
@@ -293,7 +326,9 @@ export function detectFormat({ name, width = 0, height = 0, spatial = null }) {
     confidence,
     reasons,
     alternatives: [...new Set(alternatives)],
-    conflict: false,
+    conflict: metadataConflict,
+    unsupportedMesh,
+    customStereo,
   };
 }
 

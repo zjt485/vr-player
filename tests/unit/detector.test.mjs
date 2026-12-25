@@ -112,7 +112,7 @@ test('single-eye naming tokens resolve to mono instead of slicing in half as SBS
   assert.deepEqual([cnSingle.projection, cnSingle.layout, cnSingle.confidence], ['vr180', 'mono', 'strong']);
 });
 
-test('embedded MP4 spatial metadata resolves ambiguous 2:1 and anamorphic SBS formats', () => {
+test('embedded MP4 spatial metadata resolves ambiguous 2:1 and treats mesh tags cautiously', () => {
   const generic360 = detectFormat({
     name: 'VID_20260101.mp4',
     width: 2048,
@@ -121,11 +121,14 @@ test('embedded MP4 spatial metadata resolves ambiguous 2:1 and anamorphic SBS fo
   });
   assert.deepEqual([generic360.projection, generic360.layout, generic360.confidence], ['vr360', 'mono', 'strong']);
 
-  const anamorphic180 = detectFormat({
+  const mesh180 = detectFormat({
     name: 'video_180.mp4',
     width: 1920,
     height: 1440,
     spatial: { projection: null, layout: 'sbs-lr', spherical: true, projType: 'ytmp', source: 'st3d / sv3d' },
   });
-  assert.deepEqual([anamorphic180.projection, anamorphic180.layout, anamorphic180.confidence], ['vr180', 'sbs-lr', 'strong']);
+  assert.equal(mesh180.projection, 'vr180');
+  assert.equal(mesh180.layout, 'sbs-lr');
+  assert.equal(mesh180.confidence, 'uncertain');
+  assert.equal(mesh180.unsupportedMesh, true);
 });
