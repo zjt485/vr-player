@@ -211,3 +211,60 @@ export function fovDegreesToRadians(value) {
 export function radiansToFovDegrees(value) {
   return value * RAD2DEG;
 }
+
+/**
+ * Sample the current viewport's mapped footprint inside the selected eye
+ * rectangle (eyeU, eyeV in [0, 1]). Pure CPU math using computeSourceUv();
+ * no GPU readback or video pixel traversal.
+ */
+export function computeViewportCoverage(state, gridSize = 24) {
+  const n = Math.max(8, Math.floor(gridSize));
+  let validCount = 0;
+  const total = n * n;
+  let minU = 1;
+  let maxU = 0;
+  let minV = 1;
+  let maxV = 0;
+  const cells = new Set();
+  const bins = 16;
+  for (let iy = 0; iy < n; iy += 1) {
+    const ndcY = 1 - ((iy + 0.5) / n) * 2;
+    for (let ix = 0; ix < n; ix += 1) {
+      const ndcX = ((ix + 0.5) / n) * 2 - 1;
+      const sample = computeSourceUv(ndcX, ndcY, state);
+      if (!sample.valid) continue;
+      validCount += 1;
+      const u = clamp(sample.eyeU, 0, 1);
+      const v = clamp(sample.eyeV, 0, 1);
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+      const bu = Math.min(bins - 1, Math.floor(u * bins));
+      const bv = Math.min(bins - 1, Math.floor(v * bins));
+      cells.add(bv * bins + bu);
+    }
+  }
+  const perimeter = [];
+  const edgeSteps = 14;
+  const pushEdge = (x0, y0, x1, y1) => {
+    for (let i = 0; i < edgeSteps; i += 1) {
+      const t = i / edgeSteps;
+      const sample = computeSourceUv(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, state);
+      perimeter.push(sample.valid ? [clamp(sample.eyeU, 0, 1), clamp(sample.eyeV, 0, 1)] : null);
+    }
+  };
+  pushEdge(-1, 1, 1, 1);
+  pushEdge(1, 1, 1, -1);
+  pushEdge(1, -1, -1, -1);
+  pushEdge(-1, -1, -1, 1);
+  const center = computeSourceUv(0, 0, state);
+  return {
+    validFraction: validCount / total,
+    blackBorderFraction: 1 - validCount / total,
+    sourceCoverage: cells.size / (bins * bins),
+    bounds: validCount > 0 ? { minU, maxU, minV, maxV } : null,
+    center: center.valid ? [clamp(center.eyeU, 0, 1), clamp(center.eyeV, 0, 1)] : null,
+    perimeter,
+  };
+}

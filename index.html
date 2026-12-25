@@ -125,7 +125,10 @@
           </button>
           <div class="title-block">
             <div id="fileName" class="file-name">video</div>
-            <button id="formatBadge" class="format-badge" type="button" aria-label="查看或更改格式" title="查看格式设置">VR180 · SBS LR</button>
+            <div class="badge-row">
+              <button id="formatBadge" class="format-badge" type="button" aria-label="查看或更改格式" title="查看格式设置">VR180 · SBS LR</button>
+              <span id="fovReadout" class="fov-readout" aria-label="当前水平与垂直视场角">H 90° · V 59°</span>
+            </div>
           </div>
           <div class="top-actions">
             <button id="switchBtn" class="icon-button compact-label" type="button" aria-label="换一个视频" title="换片">
@@ -188,6 +191,11 @@
             </button>
           </div>
         </footer>
+
+        <div id="fovMinimapWrap" class="fov-minimap" aria-label="当前观看区域在原始单眼画面中的位置" hidden>
+          <canvas id="fovMinimap" width="128" height="96"></canvas>
+          <span id="fovMinimapLabel" class="fov-minimap-label">单眼视区</span>
+        </div>
 
         <div id="lockBadge" class="lock-badge" hidden>
           <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
@@ -341,7 +349,25 @@
             </section>
 
             <section class="setting-section" aria-labelledby="displaySectionTitle">
-              <h3 id="displaySectionTitle">显示与播放</h3>
+              <h3 id="displaySectionTitle">取景与显示</h3>
+              <fieldset class="eye-fieldset">
+                <legend>取景模式</legend>
+                <div class="segmented" id="framingSegmented">
+                  <label><input type="radio" name="framingMode" value="full-scene"><span>完整场景</span></label>
+                  <label><input type="radio" name="framingMode" value="smart" checked><span>智能适配</span></label>
+                  <label><input type="radio" name="framingMode" value="immersive"><span>沉浸全屏</span></label>
+                </div>
+              </fieldset>
+              <p class="field-help">完整场景优先保留视野并允许合理黑边；智能适配平衡人物比例与可视范围；沉浸全屏优先铺满屏幕。</p>
+              <div class="button-row">
+                <button id="rawToggleBtn" class="secondary-button" type="button" aria-pressed="false">查看完整单眼</button>
+                <button id="quickAspectBtn" class="secondary-button" type="button">切换比例 · 自适应</button>
+              </div>
+              <p id="framingMetrics" class="storage-state">源尺寸 -- · 单眼 -- · H 90° / V 59°</p>
+              <label class="switch-row">
+                <span><strong>显示单眼视区位置</strong><small>在画面右上角标出当前观看区域在单眼源图中的位置</small></span>
+                <input id="minimapToggle" type="checkbox" role="switch">
+              </label>
               <label class="field-row" for="aspectSelect">
                 <span>显示区域</span>
                 <select id="aspectSelect">

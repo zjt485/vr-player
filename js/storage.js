@@ -4,6 +4,7 @@ import {
   DB_NAME,
   DB_VERSION,
   DEFAULT_STATE,
+  FRAMING_LABELS,
   LAYOUT_LABELS,
   PERSISTED_CONFIG_KEYS,
   PLAYBACK_RATES,
@@ -101,6 +102,7 @@ export function sanitizeConfig(candidate) {
   if (source.eye === 'left' || source.eye === 'right') config.eye = source.eye;
   if (Object.hasOwn(VIEW_MODE_LABELS, source.viewMode)) config.viewMode = source.viewMode;
   if (Object.hasOwn(ASPECT_LABELS, source.aspectMode)) config.aspectMode = source.aspectMode;
+  if (Object.hasOwn(FRAMING_LABELS, source.framingMode)) config.framingMode = source.framingMode;
   if (Object.hasOwn(QUALITY_LABELS, source.quality)) config.quality = source.quality;
 
   const numeric = (value, fallback, min, max) => {

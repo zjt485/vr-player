@@ -74,6 +74,28 @@ test('GPU shader matches CPU reference for General Panini (d=0/1/1.5 + squeeze) 
           + Math.abs(c.actual[2] - rectChecks[i].actual[2])
       ), 0);
       assert.ok(panDiff > 120, `Panini 120 must genuinely differ from Rectilinear 120 (total RGB diff=${panDiff})`);
+
+      // Stage 3 framing modes, raw single-eye toggle, quick aspect cycle, live FOV HUD and minimap.
+      await page.evaluate(() => {
+        const a = window.__vrflowApp;
+        a.applyFramingMode('full-scene');
+      });
+      assert.deepEqual(
+        await page.evaluate(() => [window.__vrflowApp.state.framingMode, window.__vrflowApp.state.aspectMode, window.__vrflowApp.state.hfov]),
+        ['full-scene', '1:1', 155],
+      );
+      assert.match(await page.locator('#fovReadout').textContent(), /H 155° · V /);
+
+      await page.evaluate(() => window.__vrflowApp.toggleRawSingleEye());
+      assert.equal(await page.evaluate(() => window.__vrflowApp.state.viewMode), 'raw');
+      assert.equal(await page.locator('#fovReadout').textContent(), '原始单眼');
+      await page.evaluate(() => window.__vrflowApp.toggleRawSingleEye());
+      assert.equal(await page.evaluate(() => window.__vrflowApp.state.viewMode), 'cylindrical');
+
+      await page.evaluate(() => window.__vrflowApp.setMinimapVisible(true));
+      assert.equal(await page.locator('#fovMinimapWrap').isHidden(), false);
+      assert.match(await page.locator('#fovMinimapLabel').textContent(), /覆盖 \d+%/);
+
       assert.deepEqual(pageErrors, []);
     } finally {
       await context.close();

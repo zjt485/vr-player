@@ -22,7 +22,7 @@ import {
   normalizeYaw,
   verticalFovDegrees,
 } from './camera.js';
-import { layoutLabel, projectionLabel } from './projection.js';
+import { computeViewportCoverage, getEyeRect, layoutLabel, projectionLabel } from './projection.js';
 import { confidenceLabel, detectFormat } from './detector.js';
 import {
   LocalStore,
@@ -48,7 +48,9 @@ const ELEMENT_IDS = [
   'playerView', 'stage', 'canvasLayer', 'safeBox', 'viewport', 'glCanvas',
   'bufferingOverlay', 'bufferingText', 'playPrompt', 'errorOverlay', 'errorTitle',
   'errorMessage', 'errorDetail', 'errorRetryBtn', 'errorSwitchBtn', 'errorHomeBtn', 'playerHeader',
-  'backBtn', 'fileName', 'formatBadge', 'switchBtn', 'lockBtn', 'settingsBtn',
+  'backBtn', 'fileName', 'formatBadge', 'fovReadout', 'switchBtn', 'lockBtn', 'settingsBtn',
+  'fovMinimapWrap', 'fovMinimap', 'fovMinimapLabel',
+  'rawToggleBtn', 'quickAspectBtn', 'framingMetrics', 'minimapToggle',
   'playerFooter', 'currentTime', 'seekBar', 'duration', 'timelineFill',
   'abMarkerA', 'abMarkerB', 'rewindBtn', 'playBtn', 'playIcon', 'pauseIcon',
   'forwardBtn', 'speedSelect', 'resetBtn', 'muteBtn', 'muteIcon', 'volumeIcon',
@@ -170,6 +172,8 @@ class VrFlowApp {
     this.resumeAfterDrag = false;
     this.dragTarget = null;
     this.beforeCinema = null;
+    this.beforeRawView = null;
+    this.minimapVisible = false;
     this.dragDepth = 0;
     this.autosaveSuppressed = false;
     this.saveTimer = null;
@@ -243,6 +247,7 @@ class VrFlowApp {
   cacheDom() {
     for (const id of ELEMENT_IDS) this.dom[id] = document.getElementById(id);
     this.dom.eyeInputs = [...document.querySelectorAll('input[name="eye"]')];
+    this.dom.framingInputs = [...document.querySelectorAll('input[name="framingMode"]')];
   }
 
   async loadInitialState() {
@@ -453,6 +458,14 @@ class VrFlowApp {
     d.aspectSelect.addEventListener('change', () => {
       this.applyConfigPatch({ aspectMode: d.aspectSelect.value });
     });
+    for (const input of d.framingInputs) {
+      input.addEventListener('change', () => {
+        if (input.checked) this.applyFramingMode(input.value);
+      });
+    }
+    d.rawToggleBtn?.addEventListener('click', () => this.toggleRawSingleEye());
+    d.quickAspectBtn?.addEventListener('click', () => this.cycleQuickAspect());
+    d.minimapToggle?.addEventListener('change', () => this.setMinimapVisible(d.minimapToggle.checked));
     d.qualitySelect.addEventListener('change', () => {
       this.setQualityMode(d.qualitySelect.value);
     });
@@ -679,6 +692,7 @@ class VrFlowApp {
       }
     }
     this.syncRenderParams();
+    this.updateFovHud();
     if (this.pipelineReady && this.scheduler?.running) this.scheduler.requestRender();
     if (this.debugVisible()) this.updateDebugPanel();
     if (moving) {
@@ -799,6 +813,175 @@ class VrFlowApp {
     this.showToast('视角已复位');
   }
 
+  applyFramingMode(mode) {
+    const isPortrait = this.dom.stage.clientHeight > this.dom.stage.clientWidth;
+    let patch;
+    if (mode === 'full-scene') {
+      // Maximize preserved scene content; allow clean letterbox/pillarbox.
+      patch = {
+        framingMode: 'full-scene',
+        viewMode: 'cylindrical',
+        hfov: 155,
+        aspectMode: '1:1',
+      };
+    } else if (mode === 'immersive') {
+      // Fill phone screen with wide low-stretch Panini framing.
+      patch = {
+        framingMode: 'immersive',
+        viewMode: 'panini',
+        paniniD: 1,
+        paniniSqueeze: 0.15,
+        hfov: 125,
+        aspectMode: 'fill',
+      };
+    } else {
+      // Smart balance of subject size, visibility and screen utilization.
+      patch = {
+        framingMode: 'smart',
+        viewMode: 'panini',
+        paniniD: 1,
+        paniniSqueeze: 0,
+        hfov: isPortrait ? 115 : 125,
+        aspectMode: isPortrait ? '4:3' : '16:9',
+      };
+    }
+    this.beforeRawView = null;
+    this.applyConfigPatch(patch);
+    this.showToast(`取景模式：${mode === 'full-scene' ? '完整场景' : mode === 'immersive' ? '沉浸全屏' : '智能适配'}`);
+  }
+
+  toggleRawSingleEye() {
+    if (this.state.viewMode === 'raw' && this.beforeRawView) {
+      const restore = this.beforeRawView;
+      this.beforeRawView = null;
+      this.applyConfigPatch(restore);
+      this.showToast('已恢复投影画面');
+    } else if (this.state.viewMode !== 'raw') {
+      this.beforeRawView = {
+        viewMode: this.state.viewMode,
+        aspectMode: this.state.aspectMode,
+        hfov: this.state.hfov,
+      };
+      this.applyConfigPatch({ viewMode: 'raw', aspectMode: 'adaptive' });
+      this.showToast('正在查看完整单眼原图');
+    } else {
+      this.applyConfigPatch({ viewMode: 'panini', hfov: 120 });
+    }
+  }
+
+  cycleQuickAspect() {
+    const order = ['adaptive', '16:9', '4:3', '1:1', 'fill'];
+    const idx = order.indexOf(this.state.aspectMode);
+    const next = order[(idx + 1) % order.length];
+    this.applyConfigPatch({ aspectMode: next });
+    this.showToast(`显示比例：${ASPECT_LABELS[next] || next}`);
+  }
+
+  setMinimapVisible(visible) {
+    this.minimapVisible = Boolean(visible);
+    if (this.dom.fovMinimapWrap) this.dom.fovMinimapWrap.hidden = !this.minimapVisible;
+    if (this.dom.minimapToggle) this.dom.minimapToggle.checked = this.minimapVisible;
+    if (this.minimapVisible) this.updateFovMinimap();
+  }
+
+  updateFovHud() {
+    const d = this.dom;
+    const s = this.state;
+    const aspect = this.currentAspect();
+    const vfov = verticalFovDegrees(s.hfov, aspect, s.viewMode, { paniniD: s.paniniD });
+    if (d.fovReadout) {
+      d.fovReadout.textContent = s.viewMode === 'raw'
+        ? '原始单眼'
+        : `H ${Math.round(s.hfov)}° · V ${Math.round(vfov)}°`;
+    }
+    if (d.rawToggleBtn) {
+      const isRaw = s.viewMode === 'raw';
+      d.rawToggleBtn.textContent = isRaw ? '退出完整单眼' : '查看完整单眼';
+      d.rawToggleBtn.setAttribute('aria-pressed', String(isRaw));
+    }
+    if (d.quickAspectBtn) {
+      d.quickAspectBtn.textContent = `切换比例 · ${ASPECT_LABELS[s.aspectMode] || s.aspectMode}`;
+    }
+    if (d.framingMetrics) {
+      const rect = getEyeRect(s.layout, s.eye);
+      const ew = this.sourceWidth ? Math.round(this.sourceWidth * rect.w) : 0;
+      const eh = this.sourceHeight ? Math.round(this.sourceHeight * rect.h) : 0;
+      const srcStr = this.sourceWidth ? `${this.sourceWidth}×${this.sourceHeight}` : '--';
+      const eyeStr = ew ? `${ew}×${eh}` : '--';
+      const safeW = this.dom.safeBox?.clientWidth || this.dom.stage?.clientWidth || 0;
+      const safeH = this.dom.safeBox?.clientHeight || this.dom.stage?.clientHeight || 0;
+      d.framingMetrics.textContent = `源 ${srcStr} · 单眼 ${eyeStr} · 输出 ${aspect.toFixed(2)}:1 · H ${s.hfov.toFixed(0)}° / V ${vfov.toFixed(0)}° · 可用 ${safeW}×${safeH}`;
+    }
+    if (this.minimapVisible) this.updateFovMinimap();
+  }
+
+  updateFovMinimap() {
+    const canvas = this.dom.fovMinimap;
+    if (!canvas || !this.playerActive || !this.minimapVisible) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#0a1220';
+    ctx.fillRect(0, 0, w, h);
+    // Subtle 4x4 grid for the single-eye source space.
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo((w * i) / 4, 0);
+      ctx.lineTo((w * i) / 4, h);
+      ctx.moveTo(0, (h * i) / 4);
+      ctx.lineTo(w, (h * i) / 4);
+      ctx.stroke();
+    }
+    const cov = computeViewportCoverage({
+      ...this.state,
+      yaw: this.smooth.yaw,
+      pitch: this.smooth.pitch,
+      roll: this.smooth.roll,
+      hfov: this.smooth.hfov,
+      aspect: this.currentAspect(),
+      sourceWidth: this.sourceWidth || 1024,
+      sourceHeight: this.sourceHeight || 512,
+    }, 10);
+    // Draw mapped viewport contour inside the eye frame.
+    ctx.strokeStyle = '#5bb0ff';
+    ctx.fillStyle = 'rgba(76, 159, 255, 0.22)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    let started = false;
+    let prevX = 0;
+    for (const pt of cov.perimeter) {
+      if (!pt) {
+        started = false;
+        continue;
+      }
+      const x = pt[0] * w;
+      const y = pt[1] * h;
+      if (!started || Math.abs(x - prevX) > w * 0.5) {
+        ctx.moveTo(x, y);
+        started = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+      prevX = x;
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    if (cov.center) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cov.center[0] * w, cov.center[1] * h, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (this.dom.fovMinimapLabel) {
+      this.dom.fovMinimapLabel.textContent = `覆盖 ${Math.round(cov.sourceCoverage * 100)}%`;
+    }
+  }
+
   syncViewControls() {
     const d = this.dom;
     d.hfovRange.max = String(maxHfovForViewMode(this.state.viewMode));
@@ -810,6 +993,7 @@ class VrFlowApp {
     d.pitchValue.textContent = `${Math.round(this.state.pitch)}°`;
     d.rollRange.value = String(this.state.roll);
     d.rollValue.textContent = `${Math.round(this.state.roll)}°`;
+    this.updateFovHud();
   }
 
   syncControls() {
@@ -821,6 +1005,7 @@ class VrFlowApp {
     d.aspectSelect.value = s.aspectMode;
     d.qualitySelect.value = s.quality;
     for (const input of d.eyeInputs) input.checked = input.value === s.eye;
+    for (const input of d.framingInputs || []) input.checked = input.value === s.framingMode;
     d.loopToggle.checked = s.loop;
     d.viewLockedToggle.checked = s.viewLocked;
     d.vr180LimitToggle.checked = s.vr180Limit;
@@ -1075,6 +1260,7 @@ class VrFlowApp {
       this.syncViewControls();
     }
     this.syncRenderParams();
+    this.updateFovHud();
     if (this.pipelineReady && this.scheduler?.running) this.scheduler.requestRender();
     if (this.debugVisible()) this.updateDebugPanel();
   }
@@ -1335,6 +1521,7 @@ class VrFlowApp {
     this.resetSeekDrag();
     this.gestures?.reset();
     this.clearCinemaPreset();
+    this.beforeRawView = null;
     this.lastAutoSaveAt = 0;
     this.autoStep = 2;
     this.governor = new AutoQualityGovernor(2);
@@ -1944,6 +2131,8 @@ class VrFlowApp {
     this.resetSeekDrag();
     this.gestures?.reset();
     this.clearCinemaPreset();
+    this.beforeRawView = null;
+    this.setMinimapVisible(false);
     this.playerActive = false;
     this.loading = false;
     this.buffering = false;

@@ -25,6 +25,7 @@ export const DEFAULT_STATE = Object.freeze({
   imageRotation: 0,
   sensitivity: 1,
   aspectMode: 'adaptive',
+  framingMode: 'smart',
   quality: 'auto',
   loop: false,
   abA: null,
@@ -77,6 +78,12 @@ export const ASPECT_RATIOS = Object.freeze({
   '9:16': 9 / 16,
 });
 
+export const FRAMING_LABELS = Object.freeze({
+  'full-scene': '完整场景',
+  smart: '智能适配',
+  immersive: '沉浸全屏',
+});
+
 export const QUALITY_LABELS = Object.freeze({
   auto: '自动（动态）',
   smooth: '流畅（≤720p）',
@@ -103,7 +110,7 @@ export const PERSISTED_CONFIG_KEYS = Object.freeze([
   'projection', 'layout', 'eye', 'viewMode', 'paniniD', 'paniniSqueeze',
   'hfov', 'yaw', 'pitch', 'roll',
   'lensFov', 'lensCenterX', 'lensCenterY', 'lensRadius', 'offsetX', 'offsetY',
-  'imageRotation', 'sensitivity', 'aspectMode', 'quality', 'loop', 'abA', 'abB',
+  'imageRotation', 'sensitivity', 'aspectMode', 'framingMode', 'quality', 'loop', 'abA', 'abB',
   'abEnabled', 'vr180Limit', 'viewLocked', 'muted', 'playbackRate',
 ]);
 

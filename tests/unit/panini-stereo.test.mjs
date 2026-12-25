@@ -9,7 +9,7 @@ import {
   normalizeView,
   verticalFovDegrees,
 } from '../../js/camera.js';
-import { computeSourceUv } from '../../js/projection.js';
+import { computeSourceUv, computeViewportCoverage } from '../../js/projection.js';
 import { DEG2RAD, RAD2DEG } from '../../js/config.js';
 
 const close = (a, b, eps = 1e-6) => {
@@ -132,4 +132,14 @@ test('computeSourceUv produces distinct, valid VR180 mappings for Panini and Ste
   assert.ok(Math.abs(uvPanMid.eyeU - uvRectMid.eyeU) > 0.025);
   // At corners, Stereographic curves verticals inward while Panini keeps them straight.
   assert.ok(Math.hypot(uvStereoCorner.eyeU - uvPanCorner.eyeU, uvStereoCorner.eyeV - uvPanCorner.eyeV) > 0.02);
+});
+
+test('computeViewportCoverage measures higher source coverage for wide Panini/Full-scene vs Rectilinear 90', () => {
+  const base = { sourceWidth: 1024, sourceHeight: 512, projection: 'vr180', layout: 'sbs-lr', eye: 'left' };
+  const rect90 = computeViewportCoverage({ ...base, aspect: 16 / 9, viewMode: 'rectilinear', hfov: 90 });
+  const pan120 = computeViewportCoverage({ ...base, aspect: 16 / 9, viewMode: 'panini', paniniD: 1, hfov: 120 });
+  const full155 = computeViewportCoverage({ ...base, aspect: 1, viewMode: 'cylindrical', hfov: 155 });
+  assert.ok(pan120.sourceCoverage > rect90.sourceCoverage * 1.4, `Panini 120 coverage ${pan120.sourceCoverage} should exceed Rect90 ${rect90.sourceCoverage}`);
+  assert.ok(full155.sourceCoverage > pan120.sourceCoverage, `Full-scene 155 1:1 ${full155.sourceCoverage} should exceed Panini 120 16:9 ${pan120.sourceCoverage}`);
+  assert.ok(full155.perimeter.length === 56);
 });
