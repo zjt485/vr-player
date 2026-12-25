@@ -1,6 +1,6 @@
 # 进度
 
-最后更新：2026-12-25。基线：`main` 的 `7efecc1`（只有说明/提示词，无播放器代码）；本轮保留已有文件并按四阶段实现、测试、复核。随后 `git pull` 到审查提交 `cf82e4a`（`9f5f8cd` 的 `VRFlow-review.md` 与 `VRFlow-review.test.mjs`），按报告完成 A–H 修复并将应用/缓存版本更新到 1.0.1。再 `git pull` 到 `69a6128`（`f0556ff` 的 `VRFlow-review-2.md` 与 `VRFlow-review-2.test.mjs`），按第二轮报告完成 I–M 修复并将版本更新到 1.0.2。再 `git pull --ff-only` 到 `07d8e5e`（`c727ebf` 的 `VRFlow-review-3.md` 与 `VRFlow-review-3.test.mjs`），完成第三轮 N–S 修复并更新到 1.0.3；未跟踪的用户文件 `pnpm-lock.yaml` 保持未提交。
+最后更新：2026-12-25。基线：`main` 的 `7efecc1`（只有说明/提示词，无播放器代码）；本轮保留已有文件并按四阶段实现、测试、复核。随后 `git pull` 到审查提交 `cf82e4a`（`9f5f8cd` 的 `VRFlow-review.md` 与 `VRFlow-review.test.mjs`），按报告完成 A–H 修复并将应用/缓存版本更新到 1.0.1。再 `git pull` 到 `69a6128`（`f0556ff` 的 `VRFlow-review-2.md` 与 `VRFlow-review-2.test.mjs`），按第二轮报告完成 I–M 修复并将版本更新到 1.0.2。再 `git pull --ff-only` 到 `07d8e5e`（`c727ebf` 的 `VRFlow-review-3.md` 与 `VRFlow-review-3.test.mjs`），完成第三轮 N–S 修复并更新到 1.0.3；未跟踪的用户文件 `pnpm-lock.yaml` 保持未提交。随后 `git pull` 快进到 `30e6aed`（新增 `VRFlow-review-4.md`、`VRFlow-review-4.patch`、`VRFlow-review-4.test.mjs`），完成第四轮 T–W 修复并更新到 1.0.4；`pnpm-lock.yaml` 仍未提交。
 
 ## 总览
 
@@ -153,19 +153,36 @@
 - **改动文件**：`js/main.js`、`js/storage.js`、`index.html`、`css/style.css`、`js/config.js`、`sw.js`、`package.json`、`package-lock.json`、`tests/browser/review3.test.mjs`、`README.md`、`ARCHITECTURE.md`、`TESTING.md`、`PROGRESS.md`。
 - **下一步**：在真实 iPhone/HTTPS 上验证慢首帧/首帧停滞重试（含暂停、切换、退出的真实手势）、读记录失败/定位失败对话框与静音从头、权限拒绝后的唤醒锁行为；其余真机项按 TESTING.md 保持未勾选。
 
+## 阶段 8 · 第四轮审查报告 T–W 修复（1.0.4）
+
+- **审查基线**：`git pull` 快进到 `30e6aed`，新增 `VRFlow-review-4.md`、`VRFlow-review-4.patch`、`VRFlow-review-4.test.mjs`；保留 1.0.3 及以前全部修改和未跟踪的 `pnpm-lock.yaml`。补丁尚未合入；工作区检出的补丁为 CRLF 而树内文件为 LF，`git apply --check` 对原补丁因行尾不匹配失败，使用内容相同、行尾规范为 LF 的临时副本检查通过后在当前代码上应用（未重复应用）。修改前 `node --test VRFlow-review-4.test.mjs`：**0/4 通过**，T/W/U/V 四项均在报告所述断言处失败。
+- **T · 关闭连接后的读取重试**：`LocalStore.getRecord` 捕获到 `InvalidStateError` 且出错 `db` 仍是 `this.db` 时，只 `close()` 该连接并把 `this.db` 置空；其他连接/记录不受影响，读取失败仍重新抛出、不当作“没有记录”。下一次用户重试由 `open()` 新建连接并读回原记录续播。
+- **W · 短横屏记录弹窗**：仅给 `.record-issue-dialog` 增加 `overflow-y: auto; overflow-wrap: anywhere;`，不改其他 `confirm-dialog` 或现有手势/静音策略；667×270 触摸视口下错误文本可换行、弹窗可纵向滚动到全部按钮，“返回首页（保留原记录）”可命中并点按，退出后 `playerActive=false` 且原记录保持。
+- **U · 从头播放后的重试目标**：`retryRecordIssue()` 的 seek 分支把 `issue.startAt` 与 `issue.explicitRestart` 一并传回 `startWithLoadedRecord`；定位失败后选过“从头播放”时再次失败，后续重试仍请求 0（12→0→0），不再重新读取旧位置；首次正常续播失败后的重试仍回原位置。
+- **V · 后台返回后的首帧检查**：`resumeFromForeground()` 在启动管线/请求 capture 后，若仍 `formalStartPending`、尚未 `firstFrameStalled` 且不是 `userPausedBeforeStart`，重新调用 `scheduleFirstFrameStallCheck()`；隐藏期间不设置 `firstFrameStalled`，用户主动暂停、已退出或已显示提示时不重排检查；点“重试取帧”后恢复真实取帧。
+- **版本、缓存与测试**：`js/config.js APP_VERSION`、`sw.js CACHE_VERSION`、`package.json`/`package-lock.json` 统一到 **1.0.4**；PWA 测试动态读取当前版本并模拟下一 patch（1.0.4→1.0.5）。新增 `tests/browser/review4.test.mjs` **5 项**并加入 `test:browser`：T（另验证正常连接不被误清、新连接读回原记录）、U、V、V2（用户暂停不重排检查）、W（滚动点按退出后保留记录）。更新 `README.md`、`ARCHITECTURE.md`、`TESTING.md` 与本节。
+- **最终验证**（Windows 11 + Chrome 159.0.8154.108 headless SwiftShader + Node 24.15.0；无真机）：
+  - `node --test VRFlow-review-4.test.mjs`：**4 通过 / 0 失败**（修复前 0/4）。
+  - `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs VRFlow-review-3.test.mjs VRFlow-review-4.test.mjs`：**24 通过 / 0 失败**（9+5+6+4，旧断言未删减/放宽）。
+  - `npm test`：fixtures 跳过已有合成视频；单测 **48/48**；浏览器 **47/47**（原 42 + 本轮 review4 新增 5，含 PWA 2 项），全部通过。
+- **未验证/影响**：仍无 iPhone 15 Pro 及以上 Safari/主屏幕真机；关闭 IndexedDB 连接/InvalidStateError、较长错误文本、seek 拒绝、`play()` 挂起/`readyState` 仅元数据/页面隐藏均属测试注入或模拟，不代表真机存储、Safari 媒体或性能结论；`W` 的 667×270 为网页可用区域；未重跑阶段 4/6 的 Edge 3 项子集。README/真机部分保持“尚未实测”。
+- **改动文件**：`js/main.js`、`js/storage.js`、`css/style.css`、`js/config.js`、`sw.js`、`package.json`、`package-lock.json`、`tests/browser/review4.test.mjs`、`README.md`、`ARCHITECTURE.md`、`TESTING.md`、`PROGRESS.md`。评审的 `VRFlow-review-4.*` 文件保持原文；未提交未跟踪的 `pnpm-lock.yaml`。
+- **下一步**：按报告优先在真实 iPhone Safari 与添加到主屏幕模式分别试播本地 4K 与 8K 文件，记录起播耗时、旋转/锁屏返回恢复、音画同步、掉帧和发热；同时复验短横屏记录恢复弹窗、读取/定位失败重试与静音从头；其余真机项按 TESTING.md 保持未勾选。
+
 ## 验证结果摘要
 
 | 命令 | 实测结果 | 环境/备注 |
 | --- | --- | --- |
+| `node --test VRFlow-review-4.test.mjs` | 4 通过，0 失败 | 第四轮 T–W 回归；修复前基线 0/4 |
 | `node --test VRFlow-review-3.test.mjs` | 6 通过，0 失败 | 第三轮 N–S 回归；修复前基线 0/6 |
-| `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs` | 14 通过，0 失败 | 第一/二轮 A–M 回归；旧断言未删减/放宽 |
+| `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs VRFlow-review-3.test.mjs VRFlow-review-4.test.mjs` | 24 通过，0 失败 | 第一至四轮 A–W 回归；旧断言未删减/放宽 |
 | `node --test VRFlow-review-2.test.mjs` | 5 通过，0 失败 | 第二轮审查 I–M 回归；修复前基线 0/5 |
 | `node --test VRFlow-review.test.mjs` | 9 通过，0 失败 | 审查报告 A–H/D2 回归；修复前基线 0/9 |
 | `npm run test:unit` | 48 通过，0 失败 | Node 24.15；纯 CPU/数学/记录/策略（原 46 + 新增 2） |
-| `npm test` / `test:browser` | 48 单测 + 42 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/`（原 30 + 第三轮 review3 新增 12） |
-| Edge 159 核心子集 | 3 通过，0 失败（阶段 6 曾重跑；阶段 7 未重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
+| `npm test` / `test:browser` | 48 单测 + 47 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/`（原 42 + 第四轮 review4 新增 5） |
+| Edge 159 核心子集 | 3 通过，0 失败（阶段 6 曾重跑；阶段 7、8 未重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
 | `npm run test:fixtures` | 已有合成视频时跳过编码；`--force` 可重生成 | FFmpeg libx264/aac；样本非用户媒体 |
-| 人工/独立复核 | 第三轮 N–S 已按上文修复并回归；读记录失败/seek 拒绝超时/GL 错误/唤醒锁为测试注入或模拟，无伪造真机结论 | 尚未真机 |
+| 人工/独立复核 | 第四轮 T–W 已按上文修复并回归；关闭 IndexedDB 连接/长错误/seek 拒绝/首帧停滞/页面隐藏为测试注入或模拟，无伪造真机结论 | 尚未真机 |
 
 ## 文件与交付说明
 

@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.0.3';
+export const APP_VERSION = '1.0.4';
 export const DB_NAME = 'vrflow';
 export const DB_VERSION = 1;
 

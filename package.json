@@ -1,6 +1,6 @@
 {
   "name": "vrflow",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "description": "VRFlow：无构建、无上传的本地 VR 视频 WebGL2 播放器",
   "type": "module",
@@ -8,7 +8,7 @@
     "serve": "node tests/serve.mjs",
     "test:fixtures": "node tests/generate-fixtures.mjs",
     "test:unit": "node --test tests/unit/*.test.mjs",
-    "test:browser": "node --test --test-concurrency=1 tests/browser/core.test.mjs tests/browser/pwa.test.mjs tests/browser/review2.test.mjs tests/browser/review3.test.mjs",
+    "test:browser": "node --test --test-concurrency=1 tests/browser/core.test.mjs tests/browser/pwa.test.mjs tests/browser/review2.test.mjs tests/browser/review3.test.mjs tests/browser/review4.test.mjs",
     "test": "npm run test:fixtures && npm run test:unit && npm run test:browser"
   },
   "devDependencies": {

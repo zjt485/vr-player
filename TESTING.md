@@ -1,6 +1,6 @@
 # 验收清单与执行记录
 
-最后执行：2026-12-25。环境：Windows 11 专业版、Node 24.15.0、Chrome 159.0.8154.108 headless（SwiftShader 软件 WebGL）、测试服务器挂在 `/vr-player/`；阶段 4 另在 Edge 159.0.4402.78 通过核心 3 项子集（VR180 像素、暂停 seek、PWA 子路径），阶段 6 已用同一 Edge 版本重跑该 3 项子集并通过；阶段 7 未重跑 Edge 子集。**桌面无头自动化不算 iPhone 实测**；真机状态见下方“真机待测”，不要将未测项视为通过。
+最后执行：2026-12-25。环境：Windows 11 专业版、Node 24.15.0、Chrome 159.0.8154.108 headless（SwiftShader 软件 WebGL）、测试服务器挂在 `/vr-player/`；阶段 4 另在 Edge 159.0.4402.78 通过核心 3 项子集（VR180 像素、暂停 seek、PWA 子路径），阶段 6 已用同一 Edge 版本重跑该 3 项子集并通过；阶段 7 未重跑 Edge 子集；阶段 8 未重跑 Edge 子集。**桌面无头自动化不算 iPhone 实测**；真机状态见下方“真机待测”，不要将未测项视为通过。
 
 合成测试素材（已随仓库提供，非用户影片）：`tests/fixtures/`。`vr180-sbs-pattern.png` / `vr180-sbs.mp4` 为左右眼不同蓝/棕底色的经纬网格，带左右方向箭头、朝上箭头、中心圆环十字和角标；`vr180-sbs-long.mp4` 是 30 秒同图案；`vr180-sbs-timecode.mp4` 每秒用红/黄绿/蓝/黄方块改变中心颜色以验证 seek 重绘；另有 `flat-16x9.mp4`、`vr360-mono.mp4`、`vr360-seam.mp4`（首/末列红蓝高对比接缝）、`audio-only.mp4`（0×0 无视频轨）、`fisheye180.mp4` 与各自图案。均由 `tests/generate-fixtures.mjs` 用原创新图案 + FFmpeg/libx264/AAC 生成，无受版权依赖。
 
@@ -24,7 +24,7 @@
 - [x] **全屏为单 Canvas 画面**：桌面 Chrome 原生元素全屏 `document.fullscreenElement === #stage`，Canvas/控制条均在舞台内、隐藏 `<video>` 仅 ≤2px 目标；模拟元素全屏 API 不可用时 CSS 铺满并匹配真实像素、退出恢复。
   - 证据：`Native container fullscreen...`、`Fullscreen: probing fails cleanly...`。
 - [x] **/vr-player/ 下首次加载、缓存后离线重开、资源升级、清除记录、重选文件恢复；检查外传**。
-  - 证据：`Sub-path service worker...` 从 sw.js 读取当前版本并模拟下一 patch（当前 `1.0.3→1.0.4`）旧缓存删除、离线 reload、离线选本地文件并得真实 VR180 中心像素；`window.__vrflowTest` 记录删除与 reload 无恢复；页面请求仅同源 `/vr-player/` 资源与本地 blob 媒体、全部 GET 无请求体，无外站/媒体 HTTP 请求；Service Worker 缓存不含 mp4、测试文件、blob/data/查询串。`Per-file records...` 验证同文件配置/进度恢复、新文件不继承旧配置。
+  - 证据：`Sub-path service worker...` 从 sw.js 读取当前版本并模拟下一 patch（当前 `1.0.4→1.0.5`）旧缓存删除、离线 reload、离线选本地文件并得真实 VR180 中心像素；`window.__vrflowTest` 记录删除与 reload 无恢复；页面请求仅同源 `/vr-player/` 资源与本地 blob 媒体、全部 GET 无请求体，无外站/媒体 HTTP 请求；Service Worker 缓存不含 mp4、测试文件、blob/data/查询串。`Per-file records...` 验证同文件配置/进度恢复、新文件不继承旧配置。
 - [x] **IndexedDB 不可用、记录身份冲突/白名单**：`indexedDB=undefined` 时播放与投影正常、设置提示“本地记录暂不可用”；同元数据不同采样内容得到不同 ID；记录无 Blob/URL/字节。
   - 证据：`IndexedDB unavailable...`、`tests/unit/storage.test.mjs`。
 - [x] **其他浏览器生命周期**：rVFC 缺失时降级 rAF（仅 `currentTime` 变化才上传）、`WEBGL_lose_context` 丢失/恢复重绘、模拟 `document.hidden` 停止出帧/恢复 capture。
@@ -77,6 +77,19 @@
   - 证据：`VRFlow-review-3.test.mjs` S；`tests/browser/review3.test.mjs` 的零丢帧/部分丢帧/计数重置/停滞/API 不可用用例。
 
 自动化命令与最终结果见 [PROGRESS.md](PROGRESS.md)：修复后第三轮 `node --test VRFlow-review-3.test.mjs` **6/6**（修复前 0/6）、前两轮 **14/14**、`npm test` **48 单测 + 42 浏览器用例全部通过**（30 个原有 + 本轮 review3 新增 12 个）。版本与 Service Worker 缓存统一为 **1.0.3**。上述均为 Windows 11 + Chrome 159 headless SwiftShader 桌面结果；无新增真机结论。
+
+## 审查报告回归（阶段 8，1.0.4）
+
+- [x] **T 关闭连接后的读取重试**：保存 12 s、yaw 35°、静音后主动关闭应用缓存的 IndexedDB 连接并保留引用，重开同一文件进入“无法读取本地播放记录”；点“重试读取”会新建连接并续播到约 12 s，yaw 35°/静音保持，另开的新连接仍能读到原 12 s 记录（记录未损坏），第二个正常连接不会被误清。
+  - 证据：`VRFlow-review-4.test.mjs` T；`tests/browser/review4.test.mjs` T。**关闭连接与 InvalidStateError 为测试注入。**
+- [x] **W 短横屏记录弹窗可退出**：在 667×270 触摸视口（网页可用区域）反复注入较长的 InvalidStateError 错误并点一次重试后，记录恢复弹窗 `overflow-y:auto`，内容高于可视区；滚动后可命中并点按“返回首页（保留原记录）”，`playerActive=false` 且原 12 s / yaw 35° / muted 记录保持。
+  - 证据：`VRFlow-review-4.test.mjs` W；`tests/browser/review4.test.mjs` W。
+- [x] **U 从头播放后的重试仍定位 0**：模拟 12 s 续播定位失败，点“从头播放”，0 s 定位再失败时弹窗为 `startAt=0`、`explicitRestart=true`；再点“重试定位”第三次请求仍为 0（实测目标约 12→0→0），成功后从 `<2 s` 播放，yaw/静音保持。首次失败后直接重试仍在原位置由既有 review3 用例覆盖。
+  - 证据：`VRFlow-review-4.test.mjs` U；`tests/browser/review4.test.mjs` U。
+- [x] **V 后台返回后重新安排首帧检查**：模拟前两次 `play()` 挂起且 `readyState` 仅元数据，切后台 2.25 s 时 `firstFrameStalled=false` 且无计时器；返回前台后重新安排 1.8 s 检查并显示“重试取帧”，点按后真实 `play()` 出帧。返回前台时若用户已主动暂停（`userPausedBeforeStart=true`），不会重排检查也不显示提示。
+  - 证据：`VRFlow-review-4.test.mjs` V；`tests/browser/review4.test.mjs` V、V2。**`play()` 挂起、`readyState` 与页面可见性均为测试注入/模拟。**
+
+自动化命令与最终结果见 [PROGRESS.md](PROGRESS.md)：修复后第四轮 `node --test VRFlow-review-4.test.mjs` **4/4**（修复前 0/4）、四轮回归 **24/24**（9+5+6+4）、`npm test` **48 单测 + 47 浏览器用例全部通过**（42 个原有 + 本轮 review4 新增 5 个）。版本与 Service Worker 缓存统一为 **1.0.4**。上述均为 Windows 11 + Chrome 159.0.8154.108 headless SwiftShader 桌面结果；无新增真机结论。
 
 ## 真机待测（未执行，不算通过）
 

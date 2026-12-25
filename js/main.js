@@ -1539,7 +1539,9 @@ class VrFlowApp {
         this.applyLoadedRecord(record);
         await this.startWithLoadedRecord(generation, record, { fromResume: issue.fromResume });
       } else {
-        await this.startWithLoadedRecord(generation, this.currentRecord, { fromResume: issue.fromResume });
+        await this.startWithLoadedRecord(generation, this.currentRecord, {
+          fromResume: issue.fromResume, startAt: issue.startAt, explicitRestart: issue.explicitRestart,
+        });
       }
     } finally {
       if (generation === this.currentGeneration && this.playerActive
@@ -2436,6 +2438,9 @@ class VrFlowApp {
       && !this.renderer?.contextLost) {
       this.startPipeline();
       this.scheduler.requestCapture();
+      if (this.formalStartPending && !this.firstFrameStalled && !this.userPausedBeforeStart) {
+        this.scheduleFirstFrameStallCheck(this.currentGeneration);
+      }
     }
     this.updatePlaybackUi();
     this.revealControls();
