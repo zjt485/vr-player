@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.0.6';
+export const APP_VERSION = '1.0.7';
 export const DB_NAME = 'vrflow';
 export const DB_VERSION = 1;
 
@@ -24,6 +24,7 @@ export const DEFAULT_STATE = Object.freeze({
   sensitivity: 1,
   aspectMode: 'adaptive',
   quality: 'auto',
+  seekMode: 'auto',
   loop: false,
   abA: null,
   abB: null,
@@ -92,7 +93,7 @@ export const AUTO_QUALITY_STEPS = Object.freeze(['smooth', 'standard', 'hd', 'ul
 export const PERSISTED_CONFIG_KEYS = Object.freeze([
   'projection', 'layout', 'eye', 'viewMode', 'hfov', 'yaw', 'pitch', 'roll',
   'lensFov', 'lensCenterX', 'lensCenterY', 'lensRadius', 'offsetX', 'offsetY',
-  'imageRotation', 'sensitivity', 'aspectMode', 'quality', 'loop', 'abA', 'abB',
+  'imageRotation', 'sensitivity', 'aspectMode', 'quality', 'seekMode', 'loop', 'abA', 'abB',
   'abEnabled', 'vr180Limit', 'viewLocked', 'muted', 'playbackRate',
 ]);
 

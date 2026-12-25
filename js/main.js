@@ -39,7 +39,7 @@ import {
 import { Renderer } from './renderer.js';
 import { FrameScheduler, MediaPlayer } from './player.js';
 import { GestureController } from './gestures.js';
-import { probeMp4 } from './mp4probe.js';
+import { dragPosition, probeMp4 } from './mp4probe.js';
 
 const ELEMENT_IDS = [
   'homeView', 'openVideoHome', 'resumeCard', 'resumeName', 'resumeMeta', 'resumeBtn',
@@ -61,7 +61,7 @@ const ELEMENT_IDS = [
   'lensRadiusRange', 'lensRadiusValue', 'fisheyePresetBtn', 'offsetXRange',
   'offsetXValue', 'offsetYRange', 'offsetYValue', 'imageRotationRange',
   'imageRotationValue', 'sensitivityRange', 'sensitivityValue', 'viewLockedToggle',
-  'vr180LimitToggle', 'aspectSelect', 'qualitySelect', 'loopToggle', 'debugToggle',
+  'vr180LimitToggle', 'aspectSelect', 'qualitySelect', 'seekMode', 'scrubPreview', 'loopToggle', 'debugToggle',
   'abStatus', 'setABtn', 'setBBtn', 'clearABBtn', 'abLoopToggle', 'storageState',
   'clearDataBtn', 'debugPanel', 'closeDebugBtn', 'debugMetrics', 'playerToast',
   'video', 'fileInput', 'confirmDialog', 'confirmTitle', 'confirmMessage',
@@ -162,6 +162,7 @@ class VrFlowApp {
     this.lastFocusBeforeDrawer = null;
     this.pendingResume = false;
     this.seekDragging = false;
+    this.scrubFrames = new Map();
     this.seekPointer = null;
     this.resumeAfterDrag = false;
     this.dragTarget = null;
@@ -373,8 +374,10 @@ class VrFlowApp {
       const duration = this.media?.duration || 0;
       if (!(duration > 0)) return;
       const target = clamp(Number(d.seekBar.value) || 0, 0, duration);
-      if (this.seekDragging) this.dragTarget = target;
-      else this.media.seek(target);
+      if (this.seekDragging) {
+        this.dragTarget = target;
+        this.showScrubPreview(target);
+      } else this.media.seek(target);
       this.updateTimeUi(target);
     });
     const finishSeekDrag = (event) => {
@@ -383,7 +386,7 @@ class VrFlowApp {
       const target = this.dragTarget;
       this.resetSeekDrag();
       if (target !== null && event.type !== 'pointercancel' && event.type !== 'blur') {
-        if (!this.media.seek(target)) this.showToast('无法跳转，请重试');
+        this.seekFromSlider(target);
       }
       this.updateTimeUi();
       if (resume) this.media.play();
@@ -441,6 +444,9 @@ class VrFlowApp {
 
     d.aspectSelect.addEventListener('change', () => {
       this.applyConfigPatch({ aspectMode: d.aspectSelect.value });
+    });
+    d.seekMode.addEventListener('change', () => {
+      this.applyConfigPatch({ seekMode: d.seekMode.value });
     });
     d.qualitySelect.addEventListener('change', () => {
       this.setQualityMode(d.qualitySelect.value);
@@ -690,7 +696,73 @@ class VrFlowApp {
     this.syncCinemaPresetUi();
   }
 
+  seekFromSlider(target) {
+    const duration = this.media.duration;
+    const mode = this.state.seekMode;
+    const large = Math.max(this.sourceWidth, this.sourceHeight) >= 3840;
+    const exact = mode === 'exact' || (mode === 'auto' && !large) || this.hasActiveAbLoop()
+      || target <= 0 || target >= duration || Math.abs(this.dom.video.currentTime - target) < 1;
+    const times = this.probe?.syncTimes;
+    const t = exact ? target : dragPosition(target, duration, times, mode === 'fast' ? 1 : 0.5);
+    const fast = !exact && !times?.length && mode === 'fast';
+    if (!this.media.seek(t, { fast })) {
+      this.showToast('无法跳转，请重试');
+      return;
+    }
+    this.updateBusyUi();
+  }
+
+  // Downsample the projected frame immediately after drawing, before WebGL
+  // invalidates the buffer. Never open another decoder or read ahead.
+  rememberScrubFrame(now, time) {
+    if (!Number.isFinite(time) || this.seekDragging || this.dom.video.seeking
+      || !this.media.playing || now < (this.nextPreviewAt || 0)) return;
+    this.nextPreviewAt = now + 3000;
+    const src = this.dom.glCanvas;
+    if (this.renderer.metrics.uploadMsEma > 30 || src.width * src.height > 2500000) return;
+    const slot = Math.floor(time / 3);
+    if (this.scrubFrames.has(slot)) return;
+    const start = performance.now();
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 90;
+      const scale = Math.min(160 / src.width, 90 / src.height);
+      const w = src.width * scale, h = src.height * scale;
+      canvas.getContext('2d').drawImage(src, (160-w)/2, (90-h)/2, w, h);
+      if (performance.now() - start > 16) this.nextPreviewAt = Infinity;
+      if (this.scrubFrames.size >= 32) this.scrubFrames.delete(this.scrubFrames.keys().next().value);
+      this.scrubFrames.set(slot, { time, canvas });
+    } catch { this.nextPreviewAt = Infinity; }
+  }
+
+  clearScrubFrames() {
+    this.scrubFrames.clear();
+    this.nextPreviewAt = 0;
+    const canvas = this.dom.scrubPreview.querySelector('canvas');
+    canvas.width = 160; // Release the last preview pixels when switching files.
+    canvas.hidden = true;
+  }
+
+  showScrubPreview(target) {
+    const panel = this.dom.scrubPreview;
+    const canvas = panel.querySelector('canvas');
+    let near = null;
+    for (const frame of this.scrubFrames.values()) {
+      if (Math.abs(frame.time - target) < (near ? Math.abs(near.time - target) : 1.6)) near = frame;
+    }
+    const ctx = near && canvas.getContext('2d');
+    canvas.hidden = !ctx;
+    if (ctx) {
+      ctx.clearRect(0, 0, 160, 90);
+      ctx.drawImage(near.canvas, 0, 0);
+    }
+    panel.querySelector('span').textContent = formatTime(target);
+    panel.hidden = false;
+  }
+
   resetSeekDrag({ syncUi = false } = {}) {
+    this.dom.scrubPreview.hidden = true;
     this.seekDragging = false;
     this.seekPointer = null;
     this.resumeAfterDrag = false;
@@ -806,6 +878,7 @@ class VrFlowApp {
     d.viewModeSelect.value = s.viewMode;
     d.aspectSelect.value = s.aspectMode;
     d.qualitySelect.value = s.quality;
+    d.seekMode.value = s.seekMode;
     for (const input of d.eyeInputs) input.checked = input.value === s.eye;
     d.loopToggle.checked = s.loop;
     d.viewLockedToggle.checked = s.viewLocked;
@@ -1306,6 +1379,7 @@ class VrFlowApp {
     this.abSeeking = false;
     this.resetSeekDrag();
     this.gestures?.reset();
+    this.clearScrubFrames();
     this.clearCinemaPreset();
     this.lastAutoSaveAt = 0;
     this.autoStep = 2;
@@ -1511,7 +1585,6 @@ class VrFlowApp {
       this.pipelineReady = true;
       this.loading = false;
       this.contextLostUi = true;
-      if (!this.probe) this.probeWithoutBlocking(this.currentFile, generation);
       this.syncSeekBarDisabled();
       this.updateBusyUi();
       this.updatePlaybackUi();
@@ -1529,7 +1602,6 @@ class VrFlowApp {
     }
     this.renderer.setSourceSize(width, height);
     this.pipelineReady = true;
-    if (!this.probe) this.probeWithoutBlocking(this.currentFile, generation);
     this.updateDurationUi();
     this.updateDetectionUi();
     this.scheduleFirstFrameStallCheck(generation);
@@ -1807,18 +1879,6 @@ class VrFlowApp {
     return true;
   }
 
-  async probeWithoutBlocking(file, generation) {
-    try {
-      const result = await probeMp4(file);
-      if (generation !== this.currentGeneration) return;
-      this.probe = result;
-      if (this.debugVisible()) this.updateDebugPanel();
-    } catch {
-      if (generation !== this.currentGeneration) return;
-      this.probe = { container: null, codec: null, fps: null, reason: '不可用（探测失败）' };
-    }
-  }
-
   showTextureLimitError(width, height) {
     this.pipelineReady = false;
     this.pipelineActive = false;
@@ -1872,6 +1932,7 @@ class VrFlowApp {
     this.media.close();
     this.resetSeekDrag();
     this.gestures?.reset();
+    this.clearScrubFrames();
     this.clearCinemaPreset();
     this.playerActive = false;
     this.loading = false;
@@ -1884,6 +1945,7 @@ class VrFlowApp {
     this.currentIdentity = null;
     this.currentRecord = null;
     this.detection = null;
+    this.probe = null;
     this.renderer?.releaseSource();
     this.dom.errorOverlay.hidden = true;
     this.dom.playPrompt.hidden = true;
@@ -2128,6 +2190,7 @@ class VrFlowApp {
       return;
     }
     this.renderNow(now);
+    this.rememberScrubFrame(now, metadata?.mediaTime ?? this.dom.video.currentTime);
     if (!info?.captured) this.videoFrameDeliveries += 1;
     this.maybeFinishFormalStart();
   }
@@ -2159,6 +2222,7 @@ class VrFlowApp {
     if (this.playerActive && !this.errorActive) {
       if (this.loading) text = this.firstFrameStalled ? '还没有显示视频画面' : '正在打开视频…';
       else if (this.contextLostUi) text = '图形上下文恢复中…';
+      else if (this.dom.video.seeking && !this.seekDragging) text = '正在定位画面…';
       else if (this.buffering && this.media?.playing) text = '缓冲中…';
     }
     if (text) {
@@ -2432,6 +2496,7 @@ class VrFlowApp {
         }
         break;
       case 'seeking':
+        this.updateBusyUi();
         this.lastMediaTime = null;
         if (this.needsPlayGesture && !this.autoplayBlocked && !video.ended) {
           this.needsPlayGesture = false;

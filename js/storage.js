@@ -102,6 +102,7 @@ export function sanitizeConfig(candidate) {
   if (Object.hasOwn(VIEW_MODE_LABELS, source.viewMode)) config.viewMode = source.viewMode;
   if (Object.hasOwn(ASPECT_LABELS, source.aspectMode)) config.aspectMode = source.aspectMode;
   if (Object.hasOwn(QUALITY_LABELS, source.quality)) config.quality = source.quality;
+  if (['auto', 'exact', 'fast'].includes(source.seekMode)) config.seekMode = source.seekMode;
 
   const numeric = (value, fallback, min, max) => {
     const n = Number(value);

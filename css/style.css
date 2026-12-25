@@ -1812,3 +1812,24 @@ svg {
     height: 100vh;
   }
 }
+
+#scrubPreview {
+  position: absolute;
+  bottom: min(42%, 144px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  pointer-events: none;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(5, 10, 18, .9);
+  color: white;
+  text-align: center;
+  font: 600 16px/1.6 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+#scrubPreview canvas:not([hidden]) {
+  display: block;
+  width: 144px;
+  border-radius: 7px;
+}

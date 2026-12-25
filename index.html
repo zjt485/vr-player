@@ -142,6 +142,10 @@
           </div>
         </header>
 
+        <div id="scrubPreview" hidden aria-hidden="true">
+          <canvas width="160" height="90" hidden></canvas>
+          <span></span>
+        </div>
         <footer id="playerFooter" class="player-bottom controls-chrome">
           <div class="timeline-row">
             <span id="currentTime" class="time-label">00:00</span>
@@ -342,6 +346,15 @@
                   <option value="fill">铺满舞台（横屏）</option>
                 </select>
               </label>
+              <label class="field-row" for="seekMode">
+                <span>进度条定位</span>
+                <select id="seekMode">
+                  <option value="auto">自动（4K 以上就近定位）</option>
+                  <option value="exact">精准（按指定时间）</option>
+                  <option value="fast">快速（允许偏差）</option>
+                </select>
+              </label>
+              <p class="field-help">自动模式为 4K 及以上视频选择半秒内的关键帧。快速模式放宽至 1 秒，无索引时由浏览器快速定位，误差可能更大。缩略图只显示最近看过的画面。</p>
               <label class="field-row" for="qualitySelect">
                 <span>画质</span>
                 <select id="qualitySelect">
