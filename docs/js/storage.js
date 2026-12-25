@@ -245,13 +245,18 @@ export class LocalStore {
   }
 
   async getRecord(id) {
+    let db;
     try {
-      const db = await this.open();
+      db = await this.open();
       const tx = db.transaction(RECORD_STORE, 'readonly');
       const record = await requestToPromise(tx.objectStore(RECORD_STORE).get(id));
       return sanitizeRecord(record);
     } catch (error) {
       this.lastError = error;
+      if (error?.name === 'InvalidStateError' && db && this.db === db) {
+        db.close();
+        this.db = null;
+      }
       // A failed read is not the same as "this file has no record". Callers
       // must be able to keep the old record and the mute-safe startup state.
       throw error;

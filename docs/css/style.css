@@ -1616,6 +1616,11 @@ svg {
   flex: 1;
 }
 
+.record-issue-dialog {
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
 .record-issue-actions {
   flex-wrap: wrap;
 }

@@ -338,24 +338,51 @@ class VrFlowApp {
       const rate = Number(d.speedSelect.value);
       this.setPlaybackRate(rate);
     });
+    const preset = document.getElementById('cinemaPreset');
+    preset.addEventListener('click', () => {
+      const { viewMode, hfov, aspectMode } = this.state;
+      const restore = this.beforeCinema;
+      this.beforeCinema = restore ? null : { viewMode, hfov, aspectMode };
+      this.applyConfigPatch(restore || { viewMode: 'cylindrical', hfov: 125, aspectMode: '4:3' });
+      preset.textContent = restore ? '人物观影 · 柱面 125° · 4:3' : '撤销人物观影';
+    });
+
+    // A pointer owns the entire timeline until release. Keyboard and
+    // accessibility input without a pointer still seeks immediately.
+    d.seekBar.addEventListener('pointerdown', (event) => {
+      if (this.seekDragging || !event.isPrimary || event.button !== 0 || !this.media.duration) return;
+      this.seekDragging = true;
+      this.seekPointer = event.pointerId;
+      this.resumeAfterDrag = this.media.playing;
+      this.dragTarget = null;
+      if (this.resumeAfterDrag) this.media.pause();
+      this.revealControls({ resetTimer: false });
+    });
     d.seekBar.addEventListener('input', () => {
       const duration = this.media?.duration || 0;
       if (!(duration > 0)) return;
       const target = clamp(Number(d.seekBar.value) || 0, 0, duration);
-      this.media.seek(target);
+      if (this.seekDragging) this.dragTarget = target;
+      else this.media.seek(target);
       this.updateTimeUi(target);
     });
-    d.seekBar.addEventListener('pointerdown', () => {
-      this.seekDragging = true;
-    });
-    const finishSeekDrag = () => {
-      if (!this.seekDragging) return;
+    const finishSeekDrag = (event) => {
+      if (!this.seekDragging || (event.pointerId != null && event.pointerId !== this.seekPointer)) return;
+      const resume = this.resumeAfterDrag && this.playerActive && !this.errorActive && !document.hidden;
+      const target = this.dragTarget;
       this.seekDragging = false;
+      this.dragTarget = null;
+      if (target !== null && event.type !== 'pointercancel' && event.type !== 'blur') {
+        if (!this.media.seek(target)) this.showToast('无法跳转，请重试');
+      }
       this.updateTimeUi();
+      if (resume) this.media.play();
+      this.revealControls();
     };
     d.seekBar.addEventListener('change', finishSeekDrag);
     window.addEventListener('pointerup', finishSeekDrag);
     window.addEventListener('pointercancel', finishSeekDrag);
+    window.addEventListener('blur', finishSeekDrag);
 
     d.projectionSelect.addEventListener('change', () => {
       this.applyConfigPatch({ projection: d.projectionSelect.value });
@@ -1313,6 +1340,8 @@ class VrFlowApp {
   }
 
   applyLoadedRecord(record) {
+    this.beforeCinema = null;
+    document.getElementById('cinemaPreset').textContent = '人物观影 · 柱面 125° · 4:3';
     this.currentRecord = record || null;
     if (record) {
       this.state = sanitizeConfig(record.config);
@@ -1539,7 +1568,9 @@ class VrFlowApp {
         this.applyLoadedRecord(record);
         await this.startWithLoadedRecord(generation, record, { fromResume: issue.fromResume });
       } else {
-        await this.startWithLoadedRecord(generation, this.currentRecord, { fromResume: issue.fromResume });
+        await this.startWithLoadedRecord(generation, this.currentRecord, {
+          fromResume: issue.fromResume, startAt: issue.startAt, explicitRestart: issue.explicitRestart,
+        });
       }
     } finally {
       if (generation === this.currentGeneration && this.playerActive
@@ -2134,6 +2165,7 @@ class VrFlowApp {
   }
 
   updateTimeUi(overrideTime) {
+    if (this.seekDragging && this.dragTarget != null) overrideTime = this.dragTarget;
     const d = this.dom;
     const duration = this.media?.duration || 0;
     const current = Number.isFinite(Number(overrideTime))
@@ -2416,6 +2448,7 @@ class VrFlowApp {
   handleVisibilityChange() {
     if (!this.playerActive) return;
     if (document.hidden) {
+      this.seekDragging = false;
       this.sourceIsPlayingBeforeHidden = this.media.playing;
       this.saveRecordNow('hidden');
       this.scheduler.stop();
@@ -2436,6 +2469,9 @@ class VrFlowApp {
       && !this.renderer?.contextLost) {
       this.startPipeline();
       this.scheduler.requestCapture();
+      if (this.formalStartPending && !this.firstFrameStalled && !this.userPausedBeforeStart) {
+        this.scheduleFirstFrameStallCheck(this.currentGeneration);
+      }
     }
     this.updatePlaybackUi();
     this.revealControls();
@@ -2448,7 +2484,7 @@ class VrFlowApp {
     if (!this.playerActive || this.touchLocked) return;
     this.dom.stage.classList.remove('controls-hidden');
     this.clearAutoHideTimer();
-    if (resetTimer && this.media?.playing && !this.drawerOpen && !this.errorActive) {
+    if (!this.seekDragging && resetTimer && this.media?.playing && !this.drawerOpen && !this.errorActive) {
       this.hideTimer = setTimeout(() => {
         this.hideTimer = null;
         if (this.playerActive && this.media.playing && !this.drawerOpen
@@ -2460,6 +2496,7 @@ class VrFlowApp {
   }
 
   scheduleHide() {
+    if (this.seekDragging) return;
     this.clearAutoHideTimer();
     if (!this.playerActive || !this.media.playing || this.drawerOpen
       || this.touchLocked || this.errorActive) return;
