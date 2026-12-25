@@ -16,6 +16,7 @@ import {
   VIDEO_EXTENSIONS,
   VIEW_MODE_CODES,
   VIEW_MODE_LABELS,
+  VIEWING_PRESETS,
 } from './config.js';
 import {
   clamp,
@@ -55,6 +56,8 @@ const ELEMENT_IDS = [
   'fovMinimapWrap', 'fovMinimap', 'fovMinimapLabel',
   'rawToggleBtn', 'quickAspectBtn', 'framingMetrics', 'minimapToggle',
   'playerFooter', 'currentTime', 'seekBar', 'duration', 'timelineFill',
+  'seekPreview', 'seekThumbCanvas', 'seekPreviewTime', 'seekPreviewNote',
+  'presetGrid', 'defaultPresetStatus', 'undoPresetBtn', 'setDefaultPresetBtn',
   'abMarkerA', 'abMarkerB', 'rewindBtn', 'playBtn', 'playIcon', 'pauseIcon',
   'forwardBtn', 'speedSelect', 'resetBtn', 'muteBtn', 'muteIcon', 'volumeIcon',
   'fullscreenBtn', 'fullscreenIcon', 'exitFullscreenIcon', 'lockBadge', 'unlockBtn',
@@ -87,6 +90,13 @@ const SEEK_POSITION_TOLERANCE = 0.25;
 // A decoded first picture can be slow on large files or a busy device. Only
 // after this bounded wait do we turn the silent wait into a clickable retry.
 const FIRST_FRAME_STALL_MS = 1800;
+const PREVIEW_INTERVAL_MS = 250;
+const PREVIEW_TIMEOUT_MS = 1200;
+const SEEK_SETTLE_BADGE_DELAY_MS = 260;
+const SEEK_RECOVERY_TIMEOUT_MS = 4500;
+// Avoid spawning a second hardware decoder on 6K/8K sources (> ~10 MP).
+const THUMBNAIL_MAX_PIXELS = 4200 * 2400;
+const DEFAULT_PRESET_STORAGE_KEY = 'vrflow.defaultPreset';
 
 function formatTime(seconds) {
   const value = Number(seconds);
@@ -177,10 +187,25 @@ class VrFlowApp {
     this.resumeAfterDrag = false;
     this.dragTarget = null;
     this.beforeCinema = null;
+    this.beforePreset = null;
+    this.activePresetId = null;
+    this.defaultPresetId = this.loadGlobalDefaultPreset();
     this.beforeRawView = null;
     this.pendingAutoCalib = null;
     this.beforeAutoCalib = null;
     this.minimapVisible = false;
+    this.previewVideo = null;
+    this.previewBusy = false;
+    this.previewPendingTarget = null;
+    this.previewTimer = null;
+    this.previewTimeoutTimer = null;
+    this.previewLastAt = 0;
+    this.previewDegraded = false;
+    this.previewFailures = 0;
+    this.seekSettling = false;
+    this.seekSettleTarget = null;
+    this.seekSettleBadgeTimer = null;
+    this.seekRecoveryTimer = null;
     this.dragDepth = 0;
     this.autosaveSuppressed = false;
     this.saveTimer = null;
@@ -255,6 +280,7 @@ class VrFlowApp {
     for (const id of ELEMENT_IDS) this.dom[id] = document.getElementById(id);
     this.dom.eyeInputs = [...document.querySelectorAll('input[name="eye"]')];
     this.dom.framingInputs = [...document.querySelectorAll('input[name="framingMode"]')];
+    this.dom.presetButtons = [...document.querySelectorAll('#presetGrid [data-preset]')];
   }
 
   async loadInitialState() {
@@ -371,6 +397,11 @@ class VrFlowApp {
       });
       this.syncCinemaPresetUi();
     });
+    for (const button of d.presetButtons || []) {
+      button.addEventListener('click', () => this.applyViewingPreset(button.dataset.preset));
+    }
+    d.undoPresetBtn?.addEventListener('click', () => this.undoViewingPreset());
+    d.setDefaultPresetBtn?.addEventListener('click', () => this.toggleGlobalDefaultPreset());
 
     // A pointer owns the entire timeline until release. Keyboard and
     // accessibility input without a pointer still seeks immediately.
@@ -383,14 +414,20 @@ class VrFlowApp {
       this.dragTarget = null;
       if (this.resumeAfterDrag) this.media.pause();
       this.revealControls({ resetTimer: false });
+      const initial = clamp(Number(d.seekBar.value) || 0, 0, this.media.duration);
+      this.updateSeekPreview(initial, this.media.duration);
     });
     d.seekBar.addEventListener('input', () => {
       if (this.loading || this.errorActive || this.recordIssue) return;
       const duration = this.media?.duration || 0;
       if (!(duration > 0)) return;
       const target = clamp(Number(d.seekBar.value) || 0, 0, duration);
-      if (this.seekDragging) this.dragTarget = target;
-      else this.media.seek(target);
+      if (this.seekDragging) {
+        this.dragTarget = target;
+        this.updateSeekPreview(target, duration);
+      } else {
+        this.media.seek(target);
+      }
       this.updateTimeUi(target);
     });
     const finishSeekDrag = (event) => {
@@ -399,7 +436,11 @@ class VrFlowApp {
       const target = this.dragTarget;
       this.resetSeekDrag();
       if (target !== null && event.type !== 'pointercancel' && event.type !== 'blur') {
-        if (!this.media.seek(target)) this.showToast('无法跳转，请重试');
+        if (this.media.seek(target)) {
+          this.beginSeekSettle(target, resume);
+        } else {
+          this.showToast('无法跳转，请重试');
+        }
       }
       this.updateTimeUi();
       if (resume) this.media.play();
@@ -741,7 +782,305 @@ class VrFlowApp {
     this.seekPointer = null;
     this.resumeAfterDrag = false;
     this.dragTarget = null;
+    this.cancelSeekPreview();
     if (syncUi) this.updateTimeUi();
+  }
+
+  /* ---------- Stage 5: Viewing Presets ---------- */
+
+  loadGlobalDefaultPreset() {
+    try {
+      const saved = globalThis.localStorage?.getItem(DEFAULT_PRESET_STORAGE_KEY);
+      return saved && Object.hasOwn(VIEWING_PRESETS, saved) ? saved : null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveGlobalDefaultPreset(presetId) {
+    this.defaultPresetId = presetId && Object.hasOwn(VIEWING_PRESETS, presetId) ? presetId : null;
+    try {
+      if (this.defaultPresetId) globalThis.localStorage?.setItem(DEFAULT_PRESET_STORAGE_KEY, this.defaultPresetId);
+      else globalThis.localStorage?.removeItem(DEFAULT_PRESET_STORAGE_KEY);
+    } catch {
+      // Private browsing / storage disabled: keep in-memory only.
+    }
+    this.syncPresetUi();
+  }
+
+  detectMatchingPresetId(state = this.state) {
+    for (const [id, preset] of Object.entries(VIEWING_PRESETS)) {
+      const p = preset.patch;
+      if (state.viewMode !== p.viewMode) continue;
+      if (p.aspectMode && state.aspectMode !== p.aspectMode) continue;
+      if (p.hfov != null && Math.abs(state.hfov - p.hfov) > 1) continue;
+      if (p.paniniD != null && Math.abs((state.paniniD ?? 1) - p.paniniD) > 0.05) continue;
+      if (p.paniniSqueeze != null && Math.abs((state.paniniSqueeze ?? 0) - p.paniniSqueeze) > 0.05) continue;
+      return id;
+    }
+    return null;
+  }
+
+  syncPresetUi() {
+    const matched = this.detectMatchingPresetId(this.state);
+    this.activePresetId = matched;
+    for (const btn of this.dom.presetButtons || []) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.preset === matched));
+    }
+    if (this.dom.undoPresetBtn) {
+      this.dom.undoPresetBtn.disabled = !this.beforePreset;
+    }
+    if (this.dom.defaultPresetStatus) {
+      const def = this.defaultPresetId ? VIEWING_PRESETS[this.defaultPresetId]?.label : null;
+      this.dom.defaultPresetStatus.textContent = def ? `新片默认：${def}` : '新片默认：标准';
+    }
+    if (this.dom.setDefaultPresetBtn) {
+      const isCurrentDefault = Boolean(matched && matched === this.defaultPresetId);
+      this.dom.setDefaultPresetBtn.textContent = isCurrentDefault ? '取消全局默认' : '设为全局默认';
+    }
+  }
+
+  applyViewingPreset(presetId) {
+    const preset = VIEWING_PRESETS[presetId];
+    if (!preset) return;
+    if (!this.beforePreset) {
+      this.beforePreset = {
+        viewMode: this.state.viewMode,
+        paniniD: this.state.paniniD,
+        paniniSqueeze: this.state.paniniSqueeze,
+        hfov: this.state.hfov,
+        aspectMode: this.state.aspectMode,
+        framingMode: this.state.framingMode,
+      };
+    }
+    this.beforeRawView = null;
+    this.applyConfigPatch(preset.patch);
+    this.syncPresetUi();
+    this.showToast(`已切换预设：${preset.label}（${preset.summary}）`);
+  }
+
+  undoViewingPreset() {
+    if (!this.beforePreset) return;
+    const restore = this.beforePreset;
+    this.beforePreset = null;
+    this.applyConfigPatch(restore);
+    this.syncPresetUi();
+    this.showToast('已撤销预设');
+  }
+
+  toggleGlobalDefaultPreset() {
+    const target = this.activePresetId || this.detectMatchingPresetId(this.state);
+    if (!target) {
+      this.showToast('请先选择一个预设，再设为全局默认');
+      return;
+    }
+    if (this.defaultPresetId === target) {
+      this.saveGlobalDefaultPreset(null);
+      this.showToast('已恢复默认开片策略');
+    } else {
+      this.saveGlobalDefaultPreset(target);
+      this.showToast(`已将“${VIEWING_PRESETS[target].label}”设为新片全局默认`);
+    }
+  }
+
+  /* ---------- Stage 6: Seekbar Preview, On-Demand Thumbnail & Recovery ---------- */
+
+  canUseSeekThumbnail() {
+    if (this.previewDegraded || this.errorActive || !this.media?.objectUrl) return false;
+    if (!(this.sourceWidth > 0 && this.sourceHeight > 0)) return false;
+    // Never open a second hardware decoder for 6K/8K sources or low-memory devices.
+    if (this.sourceWidth * this.sourceHeight > THUMBNAIL_MAX_PIXELS) return false;
+    if (Number(navigator.deviceMemory) > 0 && Number(navigator.deviceMemory) <= 4) return false;
+    return true;
+  }
+
+  updateSeekPreview(targetSeconds, duration) {
+    const d = this.dom;
+    if (!d.seekPreview || !(duration > 0)) return;
+    const pct = clamp((targetSeconds / duration) * 100, 10, 90);
+    d.seekPreview.style.left = `${pct}%`;
+    d.seekPreview.hidden = false;
+    if (d.seekPreviewTime) d.seekPreviewTime.textContent = formatTime(targetSeconds);
+    if (this.canUseSeekThumbnail()) {
+      if (d.seekPreviewNote) d.seekPreviewNote.hidden = true;
+      this.queuePreviewThumbnail(targetSeconds);
+    } else {
+      if (d.seekThumbCanvas) d.seekThumbCanvas.hidden = true;
+      if (d.seekPreviewNote) {
+        d.seekPreviewNote.textContent = this.sourceWidth * this.sourceHeight > THUMBNAIL_MAX_PIXELS
+          ? '高分辨率仅时间预览' : '仅时间预览';
+        d.seekPreviewNote.hidden = false;
+      }
+    }
+  }
+
+  ensurePreviewVideo() {
+    if (this.previewVideo && this.previewVideo.dataset.gen === String(this.currentGeneration)) {
+      return this.previewVideo;
+    }
+    this.releasePreviewVideo();
+    if (!this.media?.objectUrl) return null;
+    const pv = document.createElement('video');
+    pv.muted = true;
+    pv.playsInline = true;
+    pv.preload = 'metadata';
+    pv.dataset.gen = String(this.currentGeneration);
+    pv.src = this.media.objectUrl;
+    pv.addEventListener('seeked', () => this.onPreviewVideoSeeked(pv));
+    pv.addEventListener('error', () => this.onPreviewVideoFailure());
+    this.previewVideo = pv;
+    return pv;
+  }
+
+  queuePreviewThumbnail(targetSeconds) {
+    this.previewPendingTarget = targetSeconds;
+    if (this.previewBusy) return;
+    const now = performance.now();
+    const wait = Math.max(0, PREVIEW_INTERVAL_MS - (now - this.previewLastAt));
+    if (this.previewTimer !== null) return;
+    this.previewTimer = setTimeout(() => {
+      this.previewTimer = null;
+      this.pumpPreviewThumbnail();
+    }, wait);
+  }
+
+  pumpPreviewThumbnail() {
+    if (!this.seekDragging || !this.canUseSeekThumbnail()) {
+      this.previewPendingTarget = null;
+      return;
+    }
+    if (this.previewBusy || this.previewPendingTarget === null) return;
+    const target = this.previewPendingTarget;
+    this.previewPendingTarget = null;
+    const pv = this.ensurePreviewVideo();
+    if (!pv) return;
+    this.previewBusy = true;
+    this.previewLastAt = performance.now();
+    if (this.previewTimeoutTimer !== null) clearTimeout(this.previewTimeoutTimer);
+    this.previewTimeoutTimer = setTimeout(() => {
+      this.previewTimeoutTimer = null;
+      this.onPreviewVideoFailure();
+    }, PREVIEW_TIMEOUT_MS);
+    try {
+      pv.currentTime = target;
+    } catch {
+      this.onPreviewVideoFailure();
+    }
+  }
+
+  onPreviewVideoSeeked(pv) {
+    if (pv !== this.previewVideo) return;
+    if (this.previewTimeoutTimer !== null) {
+      clearTimeout(this.previewTimeoutTimer);
+      this.previewTimeoutTimer = null;
+    }
+    this.previewBusy = false;
+    if (!this.seekDragging) return;
+    const canvas = this.dom.seekThumbCanvas;
+    if (canvas && pv.readyState >= 2 && pv.videoWidth > 0 && pv.videoHeight > 0) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const rect = getEyeRect(this.state.layout, this.state.eye);
+        const sx = rect.x * pv.videoWidth;
+        const sy = rect.y * pv.videoHeight;
+        const sw = rect.w * pv.videoWidth;
+        const sh = rect.h * pv.videoHeight;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(pv, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+        canvas.hidden = false;
+      }
+    }
+    if (this.previewPendingTarget !== null) {
+      this.queuePreviewThumbnail(this.previewPendingTarget);
+    }
+  }
+
+  onPreviewVideoFailure() {
+    if (this.previewTimeoutTimer !== null) {
+      clearTimeout(this.previewTimeoutTimer);
+      this.previewTimeoutTimer = null;
+    }
+    this.previewBusy = false;
+    this.previewPendingTarget = null;
+    this.previewFailures += 1;
+    if (this.previewFailures >= 2) {
+      this.previewDegraded = true;
+      this.releasePreviewVideo();
+      if (this.dom.seekThumbCanvas) this.dom.seekThumbCanvas.hidden = true;
+      if (this.dom.seekPreviewNote && this.seekDragging) {
+        this.dom.seekPreviewNote.textContent = '解码负载较高，已降级时间预览';
+        this.dom.seekPreviewNote.hidden = false;
+      }
+    }
+  }
+
+  cancelSeekPreview() {
+    this.previewPendingTarget = null;
+    this.previewBusy = false;
+    if (this.previewTimer !== null) {
+      clearTimeout(this.previewTimer);
+      this.previewTimer = null;
+    }
+    if (this.previewTimeoutTimer !== null) {
+      clearTimeout(this.previewTimeoutTimer);
+      this.previewTimeoutTimer = null;
+    }
+    if (this.dom.seekPreview) this.dom.seekPreview.hidden = true;
+  }
+
+  releasePreviewVideo() {
+    this.cancelSeekPreview();
+    if (this.previewVideo) {
+      try {
+        this.previewVideo.pause();
+        this.previewVideo.removeAttribute('src');
+        this.previewVideo.load();
+      } catch { /* ignore */ }
+      this.previewVideo = null;
+    }
+  }
+
+  beginSeekSettle(targetSeconds, resumeAfter) {
+    this.clearSeekSettle();
+    const generation = this.currentGeneration;
+    this.seekSettleTarget = targetSeconds;
+    this.seekSettleBadgeTimer = setTimeout(() => {
+      this.seekSettleBadgeTimer = null;
+      if (generation !== this.currentGeneration || !this.playerActive || !this.dom.video.seeking) return;
+      this.seekSettling = true;
+      this.updateBusyUi();
+    }, SEEK_SETTLE_BADGE_DELAY_MS);
+    this.seekRecoveryTimer = setTimeout(() => {
+      this.seekRecoveryTimer = null;
+      if (generation !== this.currentGeneration || !this.playerActive || this.errorActive) return;
+      if (!this.dom.video.seeking) {
+        this.clearSeekSettle();
+        return;
+      }
+      // Decode/seek timeout recovery: re-issue seek cleanly and restore play/pause state.
+      const retryTarget = this.seekSettleTarget ?? targetSeconds;
+      this.clearSeekSettle();
+      this.media.pause();
+      this.media.seek(retryTarget);
+      this.scheduler?.requestCapture?.();
+      if (resumeAfter && !document.hidden) this.media.play();
+      this.showToast(`定位到 ${formatTime(retryTarget)} 超时，已自动重试`);
+    }, SEEK_RECOVERY_TIMEOUT_MS);
+  }
+
+  clearSeekSettle() {
+    const wasSettling = this.seekSettling;
+    this.seekSettling = false;
+    this.seekSettleTarget = null;
+    if (this.seekSettleBadgeTimer !== null) {
+      clearTimeout(this.seekSettleBadgeTimer);
+      this.seekSettleBadgeTimer = null;
+    }
+    if (this.seekRecoveryTimer !== null) {
+      clearTimeout(this.seekRecoveryTimer);
+      this.seekRecoveryTimer = null;
+    }
+    if (wasSettling) this.updateBusyUi();
   }
 
   hasActiveAbLoop() {
@@ -1142,6 +1481,7 @@ class VrFlowApp {
     d.sensitivityRange.value = String(s.sensitivity);
     d.sensitivityValue.textContent = `${s.sensitivity.toFixed(2)}×`;
     this.syncViewControls();
+    this.syncPresetUi();
     this.updateAbUi();
     this.updatePlaybackUi();
   }
@@ -1513,6 +1853,8 @@ class VrFlowApp {
     this.closeRecordIssue();
     this.clearPreplayTimer();
     this.resetSeekDrag();
+    this.clearSeekSettle();
+    this.releasePreviewVideo();
     this.gestures?.reset();
     try { this.media?.pause(); } catch { /* not ready */ }
     // The pause event is filtered once errorActive is set, so a fatal render
@@ -1626,8 +1968,13 @@ class VrFlowApp {
     this.currentFile = null;
     this.abSeeking = false;
     this.resetSeekDrag();
+    this.clearSeekSettle();
+    this.releasePreviewVideo();
+    this.previewDegraded = false;
+    this.previewFailures = 0;
     this.gestures?.reset();
     this.clearCinemaPreset();
+    this.beforePreset = null;
     this.beforeRawView = null;
     this.pendingAutoCalib = null;
     this.beforeAutoCalib = null;
@@ -1797,8 +2144,10 @@ class VrFlowApp {
       }
     } else {
       this.formatManual = false;
+      const defaultPreset = this.defaultPresetId ? VIEWING_PRESETS[this.defaultPresetId]?.patch : null;
       this.state = sanitizeConfig({
         ...DEFAULT_STATE,
+        ...(defaultPreset || {}),
         projection: this.detection.projection,
         layout: this.detection.layout,
         eye: this.detection.eye || 'left',
@@ -2240,8 +2589,11 @@ class VrFlowApp {
     this.releaseWakeLock();
     this.media.close();
     this.resetSeekDrag();
+    this.clearSeekSettle();
+    this.releasePreviewVideo();
     this.gestures?.reset();
     this.clearCinemaPreset();
+    this.beforePreset = null;
     this.beforeRawView = null;
     this.setMinimapVisible(false);
     this.playerActive = false;
@@ -2530,6 +2882,7 @@ class VrFlowApp {
     if (this.playerActive && !this.errorActive) {
       if (this.loading) text = this.firstFrameStalled ? '还没有显示视频画面' : '正在打开视频…';
       else if (this.contextLostUi) text = '图形上下文恢复中…';
+      else if (this.seekSettling && this.seekSettleTarget !== null) text = `正在定位到 ${formatTime(this.seekSettleTarget)}…`;
       else if (this.buffering && this.media?.playing) text = '缓冲中…';
     }
     if (text) {
@@ -2813,6 +3166,7 @@ class VrFlowApp {
         this.abSeeking = false;
         this.buffering = false;
         this.lastMediaTime = null;
+        this.clearSeekSettle();
         if (this.needsPlayGesture && !this.autoplayBlocked && !video.ended) {
           this.needsPlayGesture = false;
         }

@@ -87,6 +87,44 @@ export const FRAMING_LABELS = Object.freeze({
   immersive: '沉浸全屏',
 });
 
+export const VIEWING_PRESETS = Object.freeze({
+  'standard-cinema': Object.freeze({
+    label: '标准电影',
+    summary: 'Panini 120° · 16:9',
+    patch: Object.freeze({
+      viewMode: 'panini', paniniD: 1, paniniSqueeze: 0, hfov: 120, aspectMode: '16:9', framingMode: 'smart',
+    }),
+  }),
+  'portrait-natural': Object.freeze({
+    label: '人物自然',
+    summary: '立体 110° · 4:3',
+    patch: Object.freeze({
+      viewMode: 'stereographic', hfov: 110, aspectMode: '4:3', framingMode: 'smart',
+    }),
+  }),
+  'wide-cinema': Object.freeze({
+    label: '广角观影',
+    summary: 'Panini 145° · 16:9',
+    patch: Object.freeze({
+      viewMode: 'panini', paniniD: 1.15, paniniSqueeze: 0.15, hfov: 145, aspectMode: '16:9', framingMode: 'smart',
+    }),
+  }),
+  'full-scene': Object.freeze({
+    label: '完整场景',
+    summary: '柱面 160° · 1:1',
+    patch: Object.freeze({
+      viewMode: 'cylindrical', hfov: 160, aspectMode: '1:1', framingMode: 'full-scene',
+    }),
+  }),
+  'raw-eye': Object.freeze({
+    label: '原始对照',
+    summary: '完整单眼原图',
+    patch: Object.freeze({
+      viewMode: 'raw', aspectMode: 'adaptive',
+    }),
+  }),
+});
+
 export const QUALITY_LABELS = Object.freeze({
   auto: '自动（动态）',
   smooth: '流畅（≤720p）',

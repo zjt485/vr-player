@@ -138,6 +138,67 @@ test('GPU shader matches CPU reference for General Panini (d=0/1/1.5 + squeeze) 
       assert.match(await page.locator('#autoCalibResult').textContent(), /置信度/);
       await page.evaluate(() => window.__vrflowApp.closeSettings());
 
+      // Stage 5: Viewing presets switching, undo, and global default persistence.
+      await page.evaluate(() => window.__vrflowApp.openSettings());
+      await page.waitForTimeout(100);
+      const beforePreset = await page.evaluate(() => [
+        window.__vrflowApp.state.viewMode, window.__vrflowApp.state.hfov, window.__vrflowApp.state.aspectMode,
+      ]);
+      await page.locator('#presetGrid [data-preset="standard-cinema"]').click();
+      assert.deepEqual(
+        await page.evaluate(() => [window.__vrflowApp.state.viewMode, window.__vrflowApp.state.hfov, window.__vrflowApp.state.aspectMode]),
+        ['panini', 120, '16:9'],
+      );
+      await page.locator('#presetGrid [data-preset="portrait-natural"]').click();
+      assert.deepEqual(
+        await page.evaluate(() => [window.__vrflowApp.state.viewMode, window.__vrflowApp.state.hfov, window.__vrflowApp.state.aspectMode]),
+        ['stereographic', 110, '4:3'],
+      );
+      await page.locator('#setDefaultPresetBtn').click();
+      assert.equal(await page.evaluate(() => window.__vrflowApp.defaultPresetId), 'portrait-natural');
+      await page.locator('#undoPresetBtn').click();
+      assert.deepEqual(
+        await page.evaluate(() => [window.__vrflowApp.state.viewMode, window.__vrflowApp.state.hfov, window.__vrflowApp.state.aspectMode]),
+        beforePreset,
+      );
+      await page.evaluate(() => window.__vrflowApp.saveGlobalDefaultPreset(null));
+      await page.evaluate(() => window.__vrflowApp.closeSettings());
+
+      // Stage 6: Seekbar preview bubble during drag + coalesced thumbnail + 8K degradation guard.
+      await openFixture(page, fixturePath('vr180-sbs-long.mp4'), { trigger: '#switchBtn' });
+      await page.waitForFunction(() => !window.__vrflowApp.formalStartPending);
+      const barBox = await page.locator('#seekBar').boundingBox();
+      await page.mouse.move(barBox.x + barBox.width * 0.2, barBox.y + barBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(barBox.x + barBox.width * 0.6, barBox.y + barBox.height / 2, { steps: 4 });
+      await page.waitForTimeout(350);
+      const duringDrag = await page.evaluate(() => ({
+        previewHidden: window.__vrflowApp.dom.seekPreview.hidden,
+        previewTime: window.__vrflowApp.dom.seekPreviewTime.textContent,
+        thumbHidden: window.__vrflowApp.dom.seekThumbCanvas.hidden,
+        controlsHidden: window.__vrflowApp.dom.stage.classList.contains('controls-hidden'),
+      }));
+      assert.equal(duringDrag.previewHidden, false);
+      assert.notEqual(duringDrag.previewTime, '00:00');
+      assert.equal(duringDrag.controlsHidden, false);
+      await page.mouse.up();
+      await page.waitForTimeout(150);
+      assert.equal(await page.evaluate(() => window.__vrflowApp.dom.seekPreview.hidden), true);
+
+      // Verify 8K resolution triggers time-only fallback instead of spawning a second 8K decoder.
+      const canThumb8k = await page.evaluate(() => {
+        const a = window.__vrflowApp;
+        const origW = a.sourceWidth;
+        const origH = a.sourceHeight;
+        a.sourceWidth = 7680;
+        a.sourceHeight = 3840;
+        const ok = a.canUseSeekThumbnail();
+        a.sourceWidth = origW;
+        a.sourceHeight = origH;
+        return ok;
+      });
+      assert.equal(canThumb8k, false);
+
       assert.deepEqual(pageErrors, []);
     } finally {
       await context.close();

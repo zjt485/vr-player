@@ -149,6 +149,11 @@
           <div class="timeline-row">
             <span id="currentTime" class="time-label">00:00</span>
             <div class="timeline-wrap">
+              <div id="seekPreview" class="seek-preview" hidden aria-hidden="true">
+                <canvas id="seekThumbCanvas" class="seek-thumb-canvas" width="128" height="72" hidden></canvas>
+                <span id="seekPreviewTime" class="seek-preview-time">00:00</span>
+                <span id="seekPreviewNote" class="seek-preview-note" hidden></span>
+              </div>
               <div class="timeline-track" aria-hidden="true"></div>
               <div id="timelineFill" class="timeline-fill" aria-hidden="true"></div>
               <span id="abMarkerA" class="timeline-marker marker-a" aria-hidden="true" hidden>A</span>
@@ -252,8 +257,25 @@
                   <label><input type="radio" name="eye" value="right"><span>右眼</span></label>
                 </div>
               </fieldset>
+              <div class="preset-block" aria-label="一键观影预设">
+                <div class="preset-head">
+                  <span class="section-mini">一键观影预设</span>
+                  <span id="defaultPresetStatus" class="preset-default-tag">默认：标准</span>
+                </div>
+                <div class="preset-grid" id="presetGrid">
+                  <button class="preset-chip" type="button" data-preset="standard-cinema" aria-pressed="false"><strong>标准电影</strong><small>Panini 120° · 16:9</small></button>
+                  <button class="preset-chip" type="button" data-preset="portrait-natural" aria-pressed="false"><strong>人物自然</strong><small>立体 110° · 4:3</small></button>
+                  <button class="preset-chip" type="button" data-preset="wide-cinema" aria-pressed="false"><strong>广角观影</strong><small>Panini 145° · 16:9</small></button>
+                  <button class="preset-chip" type="button" data-preset="full-scene" aria-pressed="false"><strong>完整场景</strong><small>柱面 160° · 1:1</small></button>
+                  <button class="preset-chip" type="button" data-preset="raw-eye" aria-pressed="false"><strong>原始对照</strong><small>完整单眼原图</small></button>
+                </div>
+                <div class="button-row preset-actions">
+                  <button id="undoPresetBtn" class="secondary-button" type="button" disabled>撤销预设</button>
+                  <button id="setDefaultPresetBtn" class="secondary-button" type="button">设为全局默认</button>
+                </div>
+              </div>
               <button id="cinemaPreset" class="secondary-button" type="button">人物观影 · 柱面 125° · 4:3</button>
-              <p class="field-help">减少边缘拉伸，保留更多上下画面。两侧会留黑，点按钮可撤销。</p>
+              <p class="field-help">播放中可即时切换预设、撤销或设为新片默认，下方仍保留全部手动高级参数。</p>
               <label class="field-row" for="viewModeSelect">
                 <span>观看投影</span>
                 <select id="viewModeSelect">
