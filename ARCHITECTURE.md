@@ -56,7 +56,7 @@
 - `vr180Limit` 开启且投影为 `vr180` 时，`applyVr180Limit` 将 yaw/pitch 钳制到让中心主视锥留在半球内的范围：
   - `maxYaw = max(0, π/2 - hFov/2)`；直线透视 `maxPitch = max(0, π/2 - atan(tan(hFov/2)/aspect))`，柱面模式 `maxPitch = max(0, π/2 - atan((hFov/2)/aspect))`；roll 不参与钳制。
   - 四角可能仍超出由半球决定的可见域，此时片段着色器输出背景；这是明确边界而非缺失采样。UI 文案说明“限制中心视线，避开半球外黑边”。
-- 视角锁定（`viewLocked`）在 `GestureController.canEditView` 与键盘处理中禁用视角操作；设置滑块/复位按钮仍可有意改变视角，属于显式操作。防误触锁（`touchLocked`）还会禁用画面指针事件、键盘和所有 chrome，只保留顶部“解锁”。
+- 视角锁定（`viewLocked`）在 `GestureController`（拖动 >5px、捏合、滚轮、双击触发锁定提示，单次轻触仅呼出控制条）与键盘处理中禁用视角操作；设置滑块/复位按钮仍可有意改变视角，属于显式操作。`GestureController` 在 `window.blur`、`document.hidden` 与 `lostpointercapture` 时调用 `reset()` 清空指针状态，防止中断手势后单指拖动误入捏合缩放。防误触锁（`touchLocked`）还会禁用画面指针事件、键盘和所有 chrome，只保留顶部“解锁”。
 
 ## 渲染器与媒体生命周期
 
@@ -75,7 +75,7 @@
 - 有 `requestVideoFrameCallback`：播放时 `start` 订一次回调，每次呈现回调 → `handleVideoFrame` → 上传并绘制 → 预订下一次（同一时刻至多一个待处理回调）。暂停时取消 rVFC 待处理、对暂停/seeked 用一次 rAF capture 强制上传当前帧。
 - 无 rVFC：播放中 rAF 循环，只有 `video.currentTime` 与上次不同才调用上传；暂停时停止循环，seeked/暂停用显式 capture。`currentTime` 在相邻呈现画面间也会前进，所以这只是“可能新帧”的启发式：若 `getVideoPlaybackQuality()` 可用且总帧/丢帧计数会随播放推进，`sampleStats` 用 `max(0, totalVideoFrames 增量 − droppedVideoFrames 增量)` 给 `videoFps` 设上限（+1 fps 边界容差），`uploadsPerSecond` 仍保留原始上传次数；API 缺失、计数 1 s 内不推进、计数回退或总帧计数在播放中停滞时把 `stats.videoFpsEstimated=true`（报告估算但跳过 governor 调档），调试面板显示“rAF 估算，帧计数不可用”。rVFC 路径按成功上传并绘制的 `FRAME_INFO` 回调计数（`videoFrameDeliveries`，不含暂停抓帧/相机重绘/界面重绘），不使用可能停滞的辅助 `getVideoPlaybackQuality` 计数压低它；`uploadsPerSecond` 仍是原始上传率。
 - 相机/设置变化不修改视频纹理：只 `scheduler.requestRender()` 进行 rAF 重绘；暂停 seek/暂停后立即捕获当前帧并重绘。`media` 的 `seeking` 清空源帧 EMA，`seeked` 清 `abSeeking`、更新 UI，并在暂停时立即 capture。
-- 播放事件驱动 UI；`timeupdate` 约每秒 4 次更新进度和节流保存；暂停/隐藏/pagehide/切换保存位置。`ended` 按 AB 循环 > 单曲循环（原生 loop + 回退处理）> 显示重播提示；`togglePlayback` 在 AB 的 A–B 边界触发 seek 后仍会真正 `play()`（回归测试覆盖）。
+- 播放事件驱动 UI；`timeupdate` 约每秒 4 次更新进度和节流保存；暂停/隐藏/pagehide/切换保存位置。`ended` 按 AB 循环 > 单曲循环（原生 loop + 回退处理）> 显示重播提示；当 AB 循环激活时，应用关闭原生 `video.loop`（`effectiveNativeLoop()`）避免片尾原生回绕到 0 抢占 `abA`；从 `ended` 经 `-10s` 或进度条回退时，`seeking`/`seeked` 在非自动播放被拒且 `!video.ended` 下立即清除 `needsPlayGesture` 并隐藏重播遮罩；`togglePlayback` 在 AB 的 A–B 边界触发 seek 后仍会真正 `play()`（回归测试覆盖）。`#seekBar` 在 `loading`、`errorActive` 或 `recordIssue` 期间保持禁用，切后台/换片/回首页统一清理 `seekDragging`/`dragTarget`；“人物观影”预设在手动修改观看模式/FOV/比例、`resetView()`、换片或回首页时同步清除撤销态。
 - 手势与首帧等待解耦：`needsPlayGesture` 独立于 `loading`；`playrejected` 后即使只有元数据、`loading` 仍为真，`#playPrompt` 也保持可见，中央入口与 `togglePlayback` 都允许在加载期直接再调用一次 `play()`；成功后继续等待 first frame/`loadeddata`，不在“等待用户手势”和“等待首帧”之间互相阻塞。位置确认后，即使 `readyState` 只有元数据也允许静音 `play()` 请求解码；首帧以成功上传并绘制（`FRAME_INFO` 或 `CAPTURE_INFO`）为准，此前的 `formalStartPending` 阶段始终强制静音，`maybeFinishFormalStart()` 才应用 `state.muted` 并在需要时 `play()`。等待超过 `FIRST_FRAME_STALL_MS` 会设置 `firstFrameStalled` 并显示“重试取帧”入口；`retryFirstFrame()` 会重新请求（必要时先 pause/capture）；隐藏期间计时器不会设置 `firstFrameStalled`，返回前台若仍 `formalStartPending`、未显示重试提示且非用户主动暂停，会重新安排同一 1.8 s 检查。等待期间暂停/恢复点击、切片、返回首页都由 generation、`playerActive` 和计时器清理收尾。图标切换对 SVG 使用 `toggleAttribute('hidden', …)`（SVG 没有 HTML 反射的 `hidden` 属性）；进度条仅在 pointerdown 后暂停跟随，pointerup/pointercancel/change 恢复，焦点本身不冻结滑块。
 - 隐藏页（`visibilitychange`）保存进度并停 rVFC/rAF/统计/auto-hide；重新可见时重启、强制 capture 当前帧；模拟 hidden 用例确认隐藏期间不继续出帧。切回后若 rVFC 不可用仍走 rAF 路径。
 - `js/player.js` 的等待 helper 在 generation 变化（新的 sourcechange/close）时以 `AbortError` 结束旧等待，配合 `main.js` 的 generation 检查避免快速换片后的旧回调改状态；换片十次用例检查 blob 创建/释放和存活纹理。
@@ -106,14 +106,14 @@
 
 ## 格式识别
 
-- `js/detector.js` 只看文件名规范化 token/正则与 `videoWidth/videoHeight` 的比例。支持 `VR180/VR360/SBS/LR/RL/TB/OU/BT/Mono/FISHEYE/180/360/MKX`（MKX 作为鱼眼镜头线索）、8K（只记作分辨率线索，不单独决定投影），中文“左右/右左/上下/下上/单目/鱼眼”，以及 `SIDE BY SIDE`、`OVER UNDER`。
-- 2:1 无关键字：建议 VR180 SBS LR，置信度 `uncertain`，明确提示“可能是 VR180 SBS，也可能是 VR360 单目”，列出备选；1:1 / 4:1 / 1:2 等弱线索分别给建议与替代，1:1 不武断。名称 token 冲突（例如 SBS 与 TB、VR180 与 VR360）标记 conflict，返回可手动修改的保守建议。`SBS + RL` 解析为 RL 而不是误判冲突（只有 SBS 中性时视为 LR）。文件名线索强+布局线索强且宽高比一致为 `strong`；单边线索/不确定为 `likely/uncertain`；与比例不一致会降为 `uncertain`。
-- `js/mp4probe.js` 稀疏读取顶层 box 头，`mdat` 直接跳过，仅把 `moov`（≤64 MiB 上限）读入内存，遍历 `trak/mdia/minf/stbl` 的 `mdhd`、`stts`、`stsd` 提取首个视频采样条目编码与平均 fps；不从 `mdat` 读媒体，不解析网络路径。它只用于调试面板/自动降档的期望帧率，不参与正常渲染路径。
+- `js/detector.js` 结合文件名规范化 token/正则、MP4 内嵌空间元数据（`spatial`）与 `videoWidth/videoHeight` 比例给出建议。支持 `VR180/VR360/SBS/LR/RL/TB/OU/BT/Mono/FISHEYE/180/360/MKX`（MKX 作为鱼眼镜头线索）、单眼线索（`lefteyeonly`/`righteyeonly`/`单眼` → `mono`）、8K（只记作分辨率线索，不单独决定投影），中文“左右/右左/上下/下上/单目/单眼/鱼眼”，以及 `SIDE BY SIDE`、`OVER UNDER`。
+- 2:1 无关键字且无内嵌空间元数据时：建议 VR180 SBS LR，置信度 `uncertain`，明确提示“可能是 VR180 SBS，也可能是 VR360 单目”，列出备选；1:1 / 4:1 / 1:2 等弱线索分别给建议与替代，1:1 不武断。名称 token 冲突（例如 SBS 与 TB、VR180 与 VR360）标记 conflict，返回可手动修改的保守建议。`SBS + RL` 解析为 RL 而不是误判冲突（只有 SBS 中性时视为 LR）。文件名或内嵌空间元数据提供明确投影与布局时为 `strong`（含 `st3d`/`sv3d` 的非 2:1 变形编码如 1920×1440 SBS 仍可信）；单边线索/不确定为 `likely/uncertain`；仅文件名与比例不一致会降为 `uncertain`。
+- `js/mp4probe.js` 稀疏读取顶层 box 头，`mdat` 直接跳过，仅把 `moov`（≤64 MiB 上限）读入内存，遍历 `trak/mdia/minf/stbl` 的 `mdhd`、`stts`、`stsd` 提取首个视频采样条目编码、平均 fps，并解析 `st3d`（mono/TB/SBS）、`sv3d`（`equi` 边界区分 VR180/VR360、`ytmp`/`mshp`）及 `trak` 下的 `GSpherical` UUID XMP 空间元数据；开片阶段与身份采样/metadata 并行并设 400 ms 上限避免阻塞启动，不从 `mdat` 读媒体，不参与逐帧渲染路径。
 
 ## PWA 与静态部署
 
 - `manifest.webmanifest`：`name/short_name`、`start_url: "./"`、`scope: "./"`、`display: "standalone"`、`orientation: "any"`、主题/背景色、192/512 any 图标和 512 maskable 图标都相对 `/vr-player/`。`index.html` 链接相对 manifest、apple-touch-icon；`apple-mobile-web-app-*`、`theme-color`、`viewport-fit=cover` 配齐；`.nojekyll` 存在。
-- `sw.js` 是 classic Service Worker（不是 module）。`CACHE_VERSION=1.0.4`（与 `js/config.js` 的 `APP_VERSION` 一致），缓存名 `vrflow-static-1.0.4`，`ASSET_PATHS` 显式列全静态 app shell（HTML/CSS/全部 JS/GLSL/manifest/图标；不含测试文件、`.md`、`.nojekyll`、任何媒体）。install 使用带 `cache:'reload'` 的请求 `cache.addAll` 后 `skipWaiting`；activate 删除其他 `vrflow-static-*` 旧缓存后 `clients.claim`。
+- `sw.js` 是 classic Service Worker（不是 module）。`CACHE_VERSION=1.0.6`（与 `js/config.js` 的 `APP_VERSION` 一致），缓存名 `vrflow-static-1.0.6`，`ASSET_PATHS` 显式列全静态 app shell（HTML/CSS/全部 JS/GLSL/manifest/图标；不含测试文件、`.md`、`.nojekyll`、任何媒体）。install 使用带 `cache:'reload'` 的请求 `cache.addAll` 后 `skipWaiting`；activate 删除其他 `vrflow-static-*` 旧缓存后 `clients.claim`。
 - fetch 仅处理同源、`GET`、在本 scope 内、无 `Range` 的请求：navigate 返回缓存的 `index.html`（离线回退）；其余仅当 pathname 在 `ASSET_PATHS` 中才缓存优先回源。未列出的媒体等请求直接放行、不拦截不缓存。浏览器测试在 `/vr-player/` 子路径下验证了 SW scope/缓存（从 sw.js 读取当前版本并模拟下一版本）的旧缓存清理、离线 reload、离线选择视频并真实出像素、全程仅同源静态请求与 `blob:` 本地媒体，不含外站请求或 POST。
 - GitHub Pages 的部署用户需手动确认可见性/启用；本仓库没有自动开启 Pages，也未更改仓库设置。
 
@@ -129,6 +129,6 @@
 1. iPhone 15 Pro 及以上 Safari、主屏幕独立模式下的真实播放、音频同步、锁屏/来电打断、前后台恢复、原生/回退全屏与底部安全区；本机只做无头 Chromium 的模拟，不能算 iPhone 实测。
 2. 8K（7680×3840）/ 5.76K / 4K 的 HEVC/H.264 解码、源纹理 `MAX_TEXTURE_SIZE` 实机值、上传与 GPU 真实耗时、掉帧和发热；仅做了 1024×512 H.264 的自动化像素/生命周期与软件光栅下的 CPU 计时。8K 是否能流畅由设备和编码决定，不作保证。
 3. Safari 的 `requestVideoFrameCallback`/`getVideoPlaybackQuality` 差异、iOS 动态地址栏/安全区实际 env 值、主屏幕下全屏策略和容器全屏能力未逐一实测；代码已有降级路径。
-4. 未解析 MP4/MOV 内嵌 spherical/stereo 投影元数据，只使用文件名和宽高比推荐，因此需要用户确认“不确定”情况并手动覆盖。
+4. MP4 内嵌空间元数据已支持常见 `st3d`、`sv3d`（`equi`/`ytmp`/`mshp`）与 `GSpherical` UUID XMP；未覆盖 WebM/MKV 容器空间元数据及非标准专有标记，对无元数据且无关键词的 2:1 影片仍需用户确认“不确定”提示并手动覆盖。
 5. 大文件仅用 Blob URL 交给浏览器；不实现 MSE/HLS/DASH 分片网络加载、转码或导出；长片极端 seek/内存行为取决于 Safari 媒体实现。IndexedDB 样本指纹不覆盖全部字节（设计如此）。
 6. 低畸变模式是经测试的柱面低畸变替代，不冒充几何精确的 Panini；原始对照按单眼 contain，不会同时并排显示两眼。应用为平面单画面播放器，不做头显双目渲染、WebXR 或眼动追踪。

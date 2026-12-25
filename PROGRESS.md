@@ -169,6 +169,26 @@
 - **改动文件**：`js/main.js`、`js/storage.js`、`css/style.css`、`js/config.js`、`sw.js`、`package.json`、`package-lock.json`、`tests/browser/review4.test.mjs`、`README.md`、`ARCHITECTURE.md`、`TESTING.md`、`PROGRESS.md`。评审的 `VRFlow-review-4.*` 文件保持原文；未提交未跟踪的 `pnpm-lock.yaml`。
 - **下一步**：按报告优先在真实 iPhone Safari 与添加到主屏幕模式分别试播本地 4K 与 8K 文件，记录起播耗时、旋转/锁屏返回恢复、音画同步、掉帧和发热；同时复验短横屏记录恢复弹窗、读取/定位失败重试与静音从头；其余真机项按 TESTING.md 保持未勾选。
 
+## 阶段 9 · 真实 VR 影片实播排查与修复（1.0.6）
+
+- **测试样本（仅存放于临时目录，不进入仓库）**：下载 5 份公开 VR 影片在本地真实 Chrome（桌面 1280×720 与移动触控 393×852 / 932×430）实播排查：`eagle-360.mp4`（2048×1024 H.264 25fps VR360 单目）、`video_180.mp4`（1920×1440 H.264 30fps，含 `st3d=2` 与 `sv3d/proj/ytmp` 的非 2:1 VR180 SBS）、`video_180_lefteyeonly.mp4`（960×1440 H.264 30fps VR180 左眼单目）、`MaryOculus.webm`（2048×1024 WebM 360° Half-SBS）、`metro-10s-709.mp4`（8192×4096 8K HEVC 29.97fps VR180 SBS，62.5 MB，本机 NVIDIA RTX 3060 Laptop GPU + Chrome ANGLE D3D11 实播约 28.1 fps / 上传 CPU 提交 EMA ~1.0 ms / 着色器 ~0.04 ms / `MAX_TEXTURE_SIZE=16384`），另以通用文件名副本 `VID_20260101.mp4` 核对无文件名线索时的行为。
+- **记录并修复的 7 项可复现播放问题**：
+  1. **窗口失焦/指针中断后手势卡死成捏合缩放**：在画面拖动期间触发 `window.blur` 或丢失指针捕获（无 `pointerup`）时，`GestureController.pointers` 残留旧指针，导致后续单指/鼠标拖动不再旋转视角（`yaw=0`）而是缩放 `hfov`。修复：`js/gestures.js` 增加 `reset()` 并监听 `blur`、`visibilitychange`（隐藏）、`lostpointercapture`，在切换文件/回首页/打开抽屉/锁定触控时一并复位。
+  2. **同时开启单曲循环与 AB 循环时片尾附近跳回 0 秒**：当 `loop=true` 且 `abEnabled=true`、B 点临近片尾时，原生 `<video loop>` 先于 `ended` 事件把进度绕回 0 秒而非 `abA`。修复：`js/main.js` 新增 `hasActiveAbLoop()` / `effectiveNativeLoop()`，AB 循环激活期间关闭原生 `video.loop`，交由 `maybeEnforceAB` / `ended` 回到 `abA`。
+  3. **加载期进度条误启用与切后台残留拖动目标**：`loadedmetadata` 后、`loading` 尚未结束（慢 IndexedDB 读取或定位前）时 `#seekBar` 已被解锁，点击可与开片流程竞态；拖动进度条期间切后台仅清空 `seekDragging` 而遗留 `dragTarget`/`resumeAfterDrag`。修复：新增 `syncSeekBarDisabled()` 与 `resetSeekDrag()`，在 `loading`/`errorActive`/`recordIssue` 期间禁用并拦截 `#seekBar` 指针与输入事件，切后台/换片/回首页彻底清空拖动状态并同步时间显示。
+  4. **播完 `ended` 后回退进度仍残留中心遮罩**：播完显示 `#playPrompt`（“重新播放”）后，点 `-10s` 或点击 `#seekBar` 回退到片中暂停查看画面时，`needsPlayGesture` 未清除，导致中央大按钮持续遮挡画面（点击 `#seekBar` 在长片 seek 期间还会滞留“重新播放”文案）。修复：`seeking` 与 `seeked` 事件在 `!autoplayBlocked && !video.ended` 时立即清除 `needsPlayGesture` 并刷新 UI，同时保留自动播放被拒时的轻触播放提示。
+  5. **真实 VR 影片单眼误切半与 MP4 空间元数据未解析**：`video_180_lefteyeonly.mp4`（960×1440）原被猜成 `VR180 · SBS LR`，把单眼画面硬切成左半边丢失主体；含 `st3d=2`/`sv3d` 的 `video_180.mp4`（1920×1440）因非 2:1 被降级为“不确定”。修复：`js/mp4probe.js` 稀疏解析 `moov` 中的 `st3d`、`sv3d`（`equi` 边界区分 VR180/VR360、`ytmp`/`mshp`）与 `GSpherical` UUID XMP（不读 `mdat`，启动期限时 400 ms 并行探测）；`js/detector.js` 支持内嵌空间元数据并识别 `lefteyeonly`/`righteyeonly`/`单眼` 为 `mono`；调试面板新增“空间元数据”行。
+  6. **“人物观影”预设按钮状态不同步**：启用“人物观影 · 柱面 125° · 4:3”后，再点复位视角、手动修改观看模式/FOV/比例或返回首页，按钮仍停留在“撤销人物观影”且 `beforeCinema` 残留。修复：新增 `syncCinemaPresetUi()` / `clearCinemaPreset()`，在手动改参、`resetView()`、换片与 `goHome()` 时同步清除预设撤销态，同时保持连续两次点击可撤销的行为。
+  7. **开启“视角锁定”后轻触呼出控制条反复弹锁定提示**：原先在 `viewport` 的 `pointerdown` 直接弹“视角已锁定”提示，仅轻触屏幕呼出控制栏也会触发。修复：`GestureController` 区分单次轻触与实际视角编辑尝试（拖动 >5px、捏合、滚轮、双击），仅在尝试改视角时弹提示。
+- **版本与缓存**：`js/config.js APP_VERSION`、`sw.js CACHE_VERSION`、`package.json`/`package-lock.json` 同步升至 **1.0.6**。
+- **新增测试**：`tests/unit/mp4probe.test.mjs`（3 项：`st3d`+`sv3d equi` VR180/VR360、`GSpherical` XMP）、`tests/unit/detector.test.mjs` 新增 2 项（单眼命名、MP4 空间元数据）、`tests/browser/playback-audit.test.mjs`（6 项覆盖全部 7 个问题的浏览器回归）并加入 `test:browser`。
+- **最终验证**（Windows 11 + Chrome + Node）：
+  - `npm test`：fixtures 跳过已有合成视频；单测 **53/53**（原 48 + 新增 5）；浏览器 **55/55**（原 49 含 `touch-review5` 2 项 + 新增 `playback-audit` 6 项），0 失败。
+  - `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs VRFlow-review-3.test.mjs VRFlow-review-4.test.mjs`：**24/24 通过**，0 失败。
+  - 临时目录 5 份真实 VR 影片复测脚本：`video_180_lefteyeonly.mp4` 正确识别为 `VR180 · 单目` 并完整显示主体画面；`video_180.mp4` 经 `st3d / sv3d` 识别为 `strong`；8K HEVC `metro-10s-709.mp4` 与 `eagle-360.mp4`、`MaryOculus.webm` 均零 `pageErrors`/`consoleErrors`。
+- **未验证/剩余限制**：仍无 iPhone 15 Pro 及以上 Safari/主屏幕真机结论；8K HEVC 实播数据来自本机 Windows RTX 3060 桌面 Chrome，不可外推为 iPhone 发热/掉帧表现；对于完全无文件名线索且无内嵌空间元数据的 2:1 影片（如 `MaryOculus.webm` Half-SBS 360°、剥离关键词的 `eagle-360.mp4`），仍需用户在设置中手动确认/切换。
+- **下一步**：在真实 iPhone Safari 与主屏幕独立模式下按 TESTING.md 补测真机播放、8K 性能与安全区。
+
 ## 验证结果摘要
 
 | 命令 | 实测结果 | 环境/备注 |
@@ -178,8 +198,8 @@
 | `node --test --test-concurrency=1 VRFlow-review.test.mjs VRFlow-review-2.test.mjs VRFlow-review-3.test.mjs VRFlow-review-4.test.mjs` | 24 通过，0 失败 | 第一至四轮 A–W 回归；旧断言未删减/放宽 |
 | `node --test VRFlow-review-2.test.mjs` | 5 通过，0 失败 | 第二轮审查 I–M 回归；修复前基线 0/5 |
 | `node --test VRFlow-review.test.mjs` | 9 通过，0 失败 | 审查报告 A–H/D2 回归；修复前基线 0/9 |
-| `npm run test:unit` | 48 通过，0 失败 | Node 24.15；纯 CPU/数学/记录/策略（原 46 + 新增 2） |
-| `npm test` / `test:browser` | 48 单测 + 47 浏览器用例通过，0 失败 | Windows 11，Chrome 159.0.8154.108 headless，SwiftShader；测试服务器 `/vr-player/`（原 42 + 第四轮 review4 新增 5） |
+| `npm run test:unit` | 53 通过，0 失败 | Node；纯 CPU/数学/探测/MP4 空间元数据/记录/策略（原 48 + 新增 5） |
+| `npm test` / `test:browser` | 53 单测 + 55 浏览器用例通过，0 失败 | Windows 11 Chrome；测试服务器 `/vr-player/`（含 `touch-review5` 2 项与 `playback-audit` 6 项） |
 | Edge 159 核心子集 | 3 通过，0 失败（阶段 6 曾重跑；阶段 7、8 未重跑） | Windows Edge 159.0.4402.78；仅 VR180 像素、暂停 seek、PWA 子路径 |
 | `npm run test:fixtures` | 已有合成视频时跳过编码；`--force` 可重生成 | FFmpeg libx264/aac；样本非用户媒体 |
 | 人工/独立复核 | 第四轮 T–W 已按上文修复并回归；关闭 IndexedDB 连接/长错误/seek 拒绝/首帧停滞/页面隐藏为测试注入或模拟，无伪造真机结论 | 尚未真机 |
