@@ -241,3 +241,16 @@
 - 合入后在 Windows 11 Chrome 实测：`npm run test:unit` 68/68、`npm run test:browser` 57/57、全部 5 套评审回归 `VRFlow-review{,-2,-3,-4,-6}.test.mjs` 33/33，合计 158/158 通过，0 失败。
 - 8K 单独对照记录（源分支）：本地 7680×3840、12 fps、每秒一个关键帧、9 秒合成 H.264 MP4，横屏 932×430 DPR 3 暂停态 10 点交错测试，到 `seeked` 中位数 1578.5 ms → 948.5 ms，到 WebGL 绘制提交中位数 3060 ms → 2637 ms，最大关键帧偏差约 0.45 秒。
 - 剩余限制：仍缺少 iPhone Safari、主屏幕 PWA、长 HEVC、无 `stss` 媒体与原生 `fastSeek` 的真机实测。
+
+## iOS 原生分支 · VRFlow 0.1.0
+
+1. 从 main 的 ee8e5f1 新建 ios-native。保留网页和部署配置。在原生工程引入 Metal 与 C++ 共用的投影实现，覆盖左右对称、长边视野、俯仰和鱼眼边界。
+2. 加入 AVFoundation 文件播放和 Metal 双平面纹理显示，支持 VR180、等距鱼眼、原片对照和手势调整。本地从 7680×3840、12 fps 的合成办公室 H.264 样片抽取一帧，用同一投影头文件在 CPU 上检查居中取景和上下方向。未上传样片，不能据此估算手机帧率。
+3. 加入可点按的时间轴、预览节流、松手定位、播放状态恢复、诊断和省电开关。独立的 Swift 测试覆盖连续 300 次输入、丢弃过期回调和首尾边界。
+4. 加入 iPhone Release 构建、未签名 IPA 打包、Windows 安装说明和[真机检查表](ios/README.md)。首次完整构建发现与 UIView.frame 重名，已修复。
+
+本地运行 `c++ -std=c++17 -Wall -Wextra ios/Tests/projection.cpp -o /tmp/projection && /tmp/projection`、`bash -n ios/build.sh` 和 `git diff --check` 均通过。
+
+[构建 52582196333](https://github.com/zjt485/vr-player/actions/runs/52582196333) 在 macOS 15、Xcode 16.4 上通过投影和 Swift 定位队列测试，`bash ios/build.sh` 成功生成 arm64 Release 包，检查了可执行文件架构、Info.plist、default.metallib 和 ZIP 完整性。代码为 83ad07b。[下载本次未签名安装包](https://github.com/zjt485/vr-player/actions/runs/52582196333/artifacts/18171086784)，解压得到的 VRFlow.ipa 的 SHA-256 为 `df95d401bef54e47e88a57279c8f35ad79ceb37340b77220b0ea09b38b16d7e0`。产物保留 14 天。
+
+下一步是个人签名安装后，实测同一台 iPhone 上的原片、VR180 和鱼眼模式。未验证实际安装、长 HEVC 播放、真机拖动延迟、温度和内存峰值。没有合并 main 或变动 Pages。
