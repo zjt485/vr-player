@@ -161,10 +161,14 @@ final class Playback: ObservableObject {
                 if playing && player.timeControlStatus == .paused { setPlaying(false) }
             }
         }
-        if let seekStart, now - seekStart > 12 {
+        if let seekStart, now - seekStart > 12, seeking {
             invalidateSeeks()
             setPlaying(false)
             message = "定位超时，已暂停。可以重新拖动或继续播放。"
+        }
+        if let seekStart, !seeking, !playing, now - seekStart > 1 {
+            self.seekStart = nil
+            seekReport = "—"
         }
         if now - lastReport >= 1 {
             if diagnostics {

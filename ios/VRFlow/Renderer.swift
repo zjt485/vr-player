@@ -89,7 +89,7 @@ final class MovieView: MTKView {
     private var cache: CVMetalTextureCache?
     private let slots = DispatchSemaphore(value: 2)
     private weak var source: AVPlayerItemVideoOutput?
-    private var frame: Frame?
+    private var videoFrame: Frame?
     private var lastView: Viewpoint?
     private var lastSize: CGSize = .zero
     private var needsSubmission = false
@@ -140,7 +140,7 @@ final class MovieView: MTKView {
               drawableSize.width > 0, drawableSize.height > 0 else { return }
         if output !== source {
             source = output
-            frame = nil
+            videoFrame = nil
             CVMetalTextureCacheFlush(cache,0)
         }
         guard slots.wait(timeout: .now()) == .success else { return }
@@ -155,13 +155,13 @@ final class MovieView: MTKView {
                     report("无法将该视频转换为 Metal 所需的双平面 SDR 纹理。")
                     return
                 }
-                frame = mapped
+                videoFrame = mapped
                 fresh = true
                 needsSubmission = true
             }
         }
         let view = model.camera
-        guard let frame, needsSubmission || view != lastView || lastSize != drawableSize,
+        guard let frame = videoFrame, needsSubmission || view != lastView || lastSize != drawableSize,
               let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let command = queue.makeCommandBuffer(),
               let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
@@ -175,7 +175,7 @@ final class MovieView: MTKView {
         command.present(drawable)
         let gate = slots
         command.addCompletedHandler { [frame, weak self, weak output] result in
-            withExtendedLifetime(frame) { gate.signal() }
+            withExtendedLifetime(frame) { _ = gate.signal() }
             if result.status == .error {
                 Task { @MainActor in
                     guard let self, let output, self.model?.output === output else { return }
