@@ -135,6 +135,37 @@ struct PlayerScreen: View {
         return String(format: "%02d:%02d",n/60,n%60)
     }
 
+    private var timeline: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let track = max(1, width - 16)
+            let offset = track * CGFloat(min(1, model.position / max(0.01, model.duration)))
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.32)).frame(width: track, height: 5).offset(x: 8)
+                Capsule().fill(mint).frame(width: offset, height: 5).offset(x: 8)
+                Circle().fill(.white).frame(width: 16, height: 16)
+                    .scaleEffect(model.scrubbing ? 1.35 : 1).offset(x: offset)
+            }
+            .frame(width: width,height: 44,alignment: .leading).contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                let t = SeekQueue.fraction(Double(drag.location.x),width: Double(width))
+                model.preview(t * model.duration)
+            }.onEnded { drag in
+                let t = SeekQueue.fraction(Double(drag.location.x),width: Double(width))
+                model.jump(to: t * model.duration)
+            })
+        }
+        .frame(height: 44)
+        .disabled(model.duration <= 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("播放进度")
+        .accessibilityValue(clock(model.position))
+        .accessibilityAdjustableAction { direction in
+            model.jump(to: model.position + (direction == .increment ? 10 : -10))
+        }
+        .onDisappear { model.finishScrub() }
+    }
+
     private var overlay: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -152,13 +183,7 @@ struct PlayerScreen: View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Text(clock(model.position))
-                    Slider(value: Binding(get: { model.position }, set: { model.preview($0) }),
-                           in: 0...max(0.01,model.duration),
-                           onEditingChanged: { dragging in
-                               if dragging { model.beginScrub() } else { model.finishScrub() }
-                           })
-                        .disabled(model.duration <= 0)
-                        .accessibilityLabel("播放进度")
+                    timeline
                     Text(clock(model.duration))
                 }.font(.caption.monospacedDigit())
                 HStack(spacing: 2) {

@@ -43,10 +43,7 @@ final class Playback: ObservableObject {
     @Published var diagnostics = false
     @Published var lowPower = false
 
-    private var epoch = 0
-    private var pendingPreview: Double?
-    private var busy = false
-    private var lastPreview = -Double.infinity
+    private var previews = SeekQueue()
     private var started = 0.0
     private var seekStart: Double?
     private var seekReport = "—"
@@ -148,6 +145,7 @@ final class Playback: ObservableObject {
             return
         }
         let now = CACurrentMediaTime()
+        if scrubbing { pumpPreview() }
         if !hasPicture && now - started > 20 && playing {
             fail("未收到可显示的视频帧。请确认文件已下载到本机，并检查视频格式。")
             return
@@ -194,9 +192,7 @@ final class Playback: ObservableObject {
 
     // Only one preview seek can be in flight. A final seek supersedes all previews.
     private func invalidateSeeks() {
-        epoch += 1
-        pendingPreview = nil
-        busy = false
+        previews.cancel()
         seeking = false
         seekStart = nil
         player.currentItem?.cancelPendingSeeks()
@@ -207,28 +203,23 @@ final class Playback: ObservableObject {
         invalidateSeeks()
         scrubbing = true
         player.pause()
-        lastPreview = -.infinity
     }
 
     func preview(_ value: Double) {
         beginScrub()
         position = min(max(0, value), duration)
-        pendingPreview = position
+        previews.offer(position)
         pumpPreview()
     }
 
     private func pumpPreview() {
-        let now = CACurrentMediaTime()
-        guard let target = pendingPreview, scrubbing, !busy, now-lastPreview >= 0.18 else { return }
-        lastPreview = now
-        busy = true
-        pendingPreview = nil
-        let token = epoch
+        guard scrubbing, let target = previews.take(at: CACurrentMediaTime()) else { return }
+        let token = previews.generation
         let tolerance = CMTime(seconds: 1, preferredTimescale: 600)
         player.seek(to: time(target), toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.epoch == token else { return }
-                self.busy = false
+                guard let self, self.previews.generation == token else { return }
+                self.previews.completed(token)
                 self.pumpPreview()
             }
         }
@@ -236,7 +227,7 @@ final class Playback: ObservableObject {
 
     private func time(_ value: Double) -> CMTime {
         // The exact end of a file may have audio but no video frame.
-        CMTime(seconds: max(0, min(value, duration-0.1)), preferredTimescale: 600)
+        CMTime(seconds: SeekQueue.target(value, duration: duration), preferredTimescale: 600)
     }
 
     func finishScrub() {
@@ -252,12 +243,12 @@ final class Playback: ObservableObject {
         player.pause()
         let target = time(value)
         position = target.seconds
-        let token = epoch
+        let token = previews.generation
         seekStart = CACurrentMediaTime()
         let tolerance = CMTime(seconds: 0.12, preferredTimescale: 600)
         player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] ok in
             Task { @MainActor in
-                guard let self, self.epoch == token else { return }
+                guard let self, self.previews.generation == token else { return }
                 self.seeking = false
                 if !ok {
                     self.seekStart = nil

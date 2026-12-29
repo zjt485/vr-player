@@ -16,6 +16,8 @@ jobs:
           persist-credentials: false
       - name: Test projection math
         run: c++ -std=c++17 -Wall -Wextra ios/Tests/projection.cpp -o /tmp/projection && /tmp/projection
+      - name: Test seek coalescing and stale callbacks
+        run: swiftc ios/VRFlow/SeekQueue.swift ios/Tests/main.swift -o /tmp/seek-tests && /tmp/seek-tests
       - name: Build for physical devices
         run: bash ios/build.sh
       - uses: actions/upload-artifact@v4
