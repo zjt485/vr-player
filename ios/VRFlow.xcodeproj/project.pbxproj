@@ -1,0 +1,73 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 56;
+  objects = {
+    000000000000000000000001 = { isa = PBXProject; buildConfigurationList = 000000000000000000000002; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 000000000000000000000003; productRefGroup = 000000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000005); };
+    000000000000000000000003 = { isa = PBXGroup; children = (000000000000000000000006, 000000000000000000000004); sourceTree = "<group>"; };
+    000000000000000000000004 = { isa = PBXGroup; children = (000000000000000000000007); name = Products; sourceTree = "<group>"; };
+    000000000000000000000005 = { isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000008; buildPhases = (000000000000000000000009, 00000000000000000000000A, 00000000000000000000000B); buildRules = (); dependencies = (); name = VRFlow; productName = VRFlow; productReference = 000000000000000000000007; productType = "com.apple.product-type.application"; };
+    000000000000000000000007 = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VRFlow.app; sourceTree = BUILT_PRODUCTS_DIR; };
+    00000000000000000000001E = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VRFlowApp.swift; sourceTree = "<group>"; };
+    000000000000000000000028 = { isa = PBXBuildFile; fileRef = 00000000000000000000001E; };
+    00000000000000000000001F = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playback.swift; sourceTree = "<group>"; };
+    000000000000000000000029 = { isa = PBXBuildFile; fileRef = 00000000000000000000001F; };
+    000000000000000000000020 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Renderer.swift; sourceTree = "<group>"; };
+    00000000000000000000002A = { isa = PBXBuildFile; fileRef = 000000000000000000000020; };
+    000000000000000000000021 = { isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Video.metal; sourceTree = "<group>"; };
+    00000000000000000000002B = { isa = PBXBuildFile; fileRef = 000000000000000000000021; };
+    000000000000000000000022 = { isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Projection.h; sourceTree = "<group>"; };
+    000000000000000000000006 = { isa = PBXGroup; children = (00000000000000000000001E, 00000000000000000000001F, 000000000000000000000020, 000000000000000000000021, 000000000000000000000022); path = VRFlow; sourceTree = "<group>"; };
+    000000000000000000000009 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000028, 000000000000000000000029, 00000000000000000000002A, 00000000000000000000002B); runOnlyForDeploymentPostprocessing = 0; };
+    00000000000000000000000A = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+    00000000000000000000000B = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+    000000000000000000000002 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000014, 000000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    000000000000000000000014 = { isa = XCBuildConfiguration; buildSettings = {
+            SDKROOT = iphoneos;
+            IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+            CLANG_ENABLE_MODULES = YES;
+            SWIFT_VERSION = 5.0;
+            MTL_FAST_MATH = YES;
+            SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ENABLE_TESTABILITY = YES;
+        }; name = Debug; };
+    000000000000000000000015 = { isa = XCBuildConfiguration; buildSettings = {
+            SDKROOT = iphoneos;
+            IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+            CLANG_ENABLE_MODULES = YES;
+            SWIFT_VERSION = 5.0;
+            MTL_FAST_MATH = YES;
+            SWIFT_OPTIMIZATION_LEVEL = "-O"; SWIFT_COMPILATION_MODE = wholemodule;
+        }; name = Release; };
+    000000000000000000000008 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000016, 000000000000000000000017); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    000000000000000000000016 = { isa = XCBuildConfiguration; buildSettings = {
+            PRODUCT_NAME = VRFlow;
+            PRODUCT_BUNDLE_IDENTIFIER = com.zjt485.vrflow;
+            GENERATE_INFOPLIST_FILE = YES;
+            INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+            INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+            INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+            INFOPLIST_KEY_CFBundleDisplayName = VRFlow;
+            TARGETED_DEVICE_FAMILY = 1;
+            CURRENT_PROJECT_VERSION = 1;
+            MARKETING_VERSION = 0.1.0;
+            CODE_SIGN_STYLE = Automatic;
+            LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+        }; name = Debug; };
+    000000000000000000000017 = { isa = XCBuildConfiguration; buildSettings = {
+            PRODUCT_NAME = VRFlow;
+            PRODUCT_BUNDLE_IDENTIFIER = com.zjt485.vrflow;
+            GENERATE_INFOPLIST_FILE = YES;
+            INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+            INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+            INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+            INFOPLIST_KEY_CFBundleDisplayName = VRFlow;
+            TARGETED_DEVICE_FAMILY = 1;
+            CURRENT_PROJECT_VERSION = 1;
+            MARKETING_VERSION = 0.1.0;
+            CODE_SIGN_STYLE = Automatic;
+            LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+        }; name = Release; };
+  };
+  rootObject = 000000000000000000000001;
+}

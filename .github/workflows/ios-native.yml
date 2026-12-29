@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -17,10 +17,8 @@ jobs:
       - name: Test projection math
         run: c++ -std=c++17 -Wall -Wextra ios/Tests/projection.cpp -o /tmp/projection && /tmp/projection
       - name: Build for physical devices
-        if: hashFiles('ios/VRFlow.xcodeproj/project.pbxproj') != ''
         run: bash ios/build.sh
       - uses: actions/upload-artifact@v4
-        if: hashFiles('ios/VRFlow.xcodeproj/project.pbxproj') != ''
         with:
           name: VRFlow-unsigned
           path: build/VRFlow.ipa

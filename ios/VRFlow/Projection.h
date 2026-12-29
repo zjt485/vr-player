@@ -14,7 +14,11 @@ using std::tan;
 #endif
 
 namespace vr {
+#ifdef __METAL_VERSION__
+constant float pi = 3.14159265358979323846f;
+#else
 constexpr float pi = 3.14159265358979323846f;
+#endif
 struct UV { float u, v; };
 struct Ray { float x, y, z; };
 
