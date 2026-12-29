@@ -2,13 +2,13 @@ name: VRFlow iOS
 on:
   push:
     branches: [ios-native]
-    paths: ['ios/**', '.github/workflows/ios-native.yml']
+    paths: ['ios/**', '!ios/**.md', '.github/workflows/ios-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6

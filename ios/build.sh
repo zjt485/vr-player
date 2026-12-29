@@ -14,11 +14,17 @@ xcodebuild -project ios/VRFlow.xcodeproj -target VRFlow -sdk iphoneos \
 app="$out/Products/VRFlow.app"
 test -s "$app/default.metallib"
 test -x "$app/VRFlow"
-xcrun lipo -verify_arch arm64 "$app/VRFlow"
+xcrun lipo "$app/VRFlow" -verify_arch arm64
 plutil -lint "$app/Info.plist"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/Payload"
 ditto "$app" "$stage/Payload/VRFlow.app"
-(cd "$stage" && ditto -c -k --keepParent Payload "$out/VRFlow.ipa")
+rm -f "$out/VRFlow.ipa"
+(cd "$stage" && zip -qr "$out/VRFlow.ipa" Payload)
 unzip -tq "$out/VRFlow.ipa"
+unzip -Z1 "$out/VRFlow.ipa" > "$stage/contents"
+for file in VRFlow default.metallib Info.plist; do
+    grep -Fx "Payload/VRFlow.app/$file" "$stage/contents"
+done
+shasum -a 256 "$out/VRFlow.ipa"
