@@ -1,0 +1,43 @@
+name: VRFlow Portraits Replay
+on:
+  push:
+    branches: [ios-native]
+    paths: ['.github/workflows/recheck-portraits.yml']
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Run ID with prebuilt people-clips"
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    runs-on: macos-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: people-clips
+          path: build/sim
+          run-id: ${{ inputs.source || '52699139257' }}
+          github-token: ${{ github.token }}
+      - name: Compare camera parameters on latest Xcode
+        run: |
+          if ! xcrun -sdk iphonesimulator metal -v >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          bash tests/portraits/simulator.sh
+      - name: Export screenshots
+        if: always()
+        run: bash ios/Simulator/evidence.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: people-screens
+          path: sim-result
+          retention-days: 14
