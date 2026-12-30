@@ -2,7 +2,7 @@ name: VRFlow Portraits
 on:
   push:
     branches: [ios-native]
-    paths: ['tests/portraits/*.sh', 'tests/portraits/*.swift', '.github/workflows/portrait-check.yml']
+    paths: ['tests/portraits/**', '.github/workflows/portrait-check.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,10 +16,33 @@ jobs:
           persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -y -qq ffmpeg
       - run: bash tests/portraits/sources.sh
-      - run: bash tests/portraits/inspect.sh
+      - run: bash tests/portraits/clips.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sample-inspection
-          path: sim-result
+          name: people-clips
+          path: clips
           retention-days: 3
+  portraits:
+    needs: sources
+    runs-on: macos-15
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: people-clips
+          path: build/sim
+      - name: Compare camera parameters on fixed video frames
+        run: bash tests/portraits/simulator.sh
+      - name: Export screenshots
+        if: always()
+        run: bash ios/Simulator/evidence.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: people-screens
+          path: sim-result
+          retention-days: 14
