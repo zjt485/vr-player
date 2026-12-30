@@ -13,7 +13,8 @@ app.write_text(original.replace(hook, hook + '''
         .task {
             guard ProcessInfo.processInfo.arguments.contains("--fixture") else { return }
             try? await Task.sleep(for: .milliseconds(500))
-            if let url = Bundle.main.url(forResource: "stereo", withExtension: "mp4") {
+            let movie = ProcessInfo.processInfo.arguments.contains("--8k") ? "wide" : "stereo"
+            if let url = Bundle.main.url(forResource: movie, withExtension: "mp4") {
                 model.open(url)
             }
         }'''))
@@ -32,7 +33,7 @@ extra += obj(110,'PBXContainerItemProxy',f'containerPortal = {key(1)}; proxyType
 extra += obj(106,'PBXFileReference','explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SmokeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR;')
 for i,name in [(107,'Debug'),(108,'Release')]:
     extra += obj(i,'XCBuildConfiguration','buildSettings = { PRODUCT_NAME = SmokeTests; PRODUCT_BUNDLE_IDENTIFIER = com.zjt485.vrflow.SmokeTests; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = 1; TEST_TARGET_NAME = VRFlow; }; name = '+name+';')
-for i,path,kind,b in [(111,'SmokeTests.swift','sourcecode.swift',109),(112,'stereo.mp4','file',113)]:
+for i,path,kind,b in [(111,'SmokeTests.swift','sourcecode.swift',109),(112,'stereo.mp4','file',113),(114,'wide.mp4','file',115)]:
     extra += obj(i,'PBXFileReference',f'lastKnownFileType = {kind}; path = {path}; sourceTree = "<group>";')
     extra += obj(b,'PBXBuildFile',f'fileRef = {key(i)};')
 def replace(find, value):
@@ -41,11 +42,11 @@ def replace(find, value):
     s=s.replace(find,value)
 replace('  objects = {','  objects = {\n'+extra)
 replace('targets = ('+key(5)+')','targets = ('+key(5)+', '+key(100)+')')
-for first,add in [(6,[111,112]),(7,[106])]:
+for first,add in [(6,[111,112,114]),(7,[106])]:
     token='children = ('+key(first)
     replace(token, token+', '+', '.join(map(key,add)))
 token=key(11)+' = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ('
-replace(token,token+key(113))
+replace(token,token+key(113)+', '+key(115))
 pbx.write_text(s)
 def ref(i,file,name):
     return f'<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="{key(i)}" BuildableName="{file}" BlueprintName="{name}" ReferencedContainer="container:VRFlow.xcodeproj"/>'

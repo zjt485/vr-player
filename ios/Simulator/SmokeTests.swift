@@ -11,6 +11,18 @@ final class SmokeTests: XCTestCase {
         add(attachment)
         let image = shot.image
         print("VRTEST \(label) \(image.size)")
+        if label != "02-picker" {
+            let scale = 360 / max(image.size.width,image.size.height)
+            let size = CGSize(width:image.size.width*scale, height:image.size.height*scale)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let thumb = UIGraphicsImageRenderer(size:size,format:format).image { _ in
+                image.draw(in:CGRect(origin:.zero,size:size))
+            }
+            if let data = thumb.jpegData(compressionQuality:0.62) {
+                print("VRSHOT " + label + " " + data.base64EncodedString())
+            }
+        }
         return image
     }
 
@@ -124,6 +136,43 @@ final class SmokeTests: XCTestCase {
         app.buttons["关闭视频"].tap()
         XCTAssertTrue(app.buttons["打开本地视频"].waitForExistence(timeout: 5))
         _ = capture("12-close")
+        XCUIDevice.shared.orientation = .portrait
+    }
+}
+
+extension SmokeTests {
+    @MainActor
+    func testStereo8K() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--fixture","--8k"]
+        app.launch()
+        let pause = app.buttons["暂停"]
+        guard pause.waitForExistence(timeout: 12) else {
+            _ = capture("8k-load-error")
+            print("VRTEST 8K opening \(app.debugDescription.prefix(2400))")
+            XCTFail("8K open failed")
+            return
+        }
+        expectColor("8k-start",0)
+        pause.tap()
+        let bar = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "播放进度")).firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["播放"].waitForExistence(timeout: 5))
+        for (n,x) in [0.8,0.16,0.7,0.25].enumerated() {
+            bar.coordinate(withNormalizedOffset: CGVector(dx: x,dy: 0.5)).tap()
+            expectColor("8k-seek-\(n)",x>0.5 ? 1 : 0)
+            print("VRTEST 8K position \(bar.value as? String ?? "-")")
+        }
+        app.buttons["播放"].tap()
+        XCTAssertTrue(pause.waitForExistence(timeout: 5))
+        let initial = bar.value as? String
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertNotEqual(initial,bar.value as? String)
+        XCTAssertEqual(app.state,.runningForeground)
+        app.buttons["关闭视频"].tap()
+        XCTAssertTrue(app.buttons["打开本地视频"].waitForExistence(timeout: 5))
         XCUIDevice.shared.orientation = .portrait
     }
 }
