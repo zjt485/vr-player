@@ -1,0 +1,30 @@
+name: VRFlow iPhone Simulator
+on:
+  push:
+    branches: [ios-native]
+    paths: ['ios/Simulator/**', 'ios/VRFlow/**', 'ios/VRFlow.xcodeproj/**', '.github/workflows/ios-simulator.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Boot iPhone 15 Pro and create test media
+        run: bash ios/Simulator/prepare.sh
+      - name: Install VRFlow and run UI tests
+        run: bash ios/Simulator/test.sh
+      - name: Collect simulator evidence
+        if: always()
+        run: bash ios/Simulator/evidence.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: iPhone-test
+          path: sim-result
+          if-no-files-found: warn
+          retention-days: 14
