@@ -11,7 +11,7 @@ These are changes within the displayed frame, not absolute anatomical ratios.
 import csv
 import json
 import sys
-from math import cos, sin, radians, hypot, degrees, acos
+from math import cos, sin, radians, hypot, degrees, acos, atan2, asinh
 from pathlib import Path
 
 import numpy as np
@@ -22,11 +22,12 @@ from scipy.optimize import least_squares
 
 def presets(name):
     # Mirror Camera.swift. Use the subject near the center of preset 1.
-    x, y, sign = (-20, 6, 1) if name == "stage" else (9, -21, -1)
+    x, y, sign = {"stage": (-20, 6, 1), "street": (9, -21, -1),
+                  "desk": (0, -17, 1), "group": (0, 3, -1), "hall": (-10, -9, 1)}[name]
     return [(118, .85, 0, 0), (118, .85, x, y),
             (118, .85, x+sign*49, y), (118, 0, x+sign*49, y),
-            (118, 1, x+sign*49, y), (145, .85, x+sign*61, y),
-            (118, .85, x+sign*49, y+13), (100, 1, x+sign*39, y)]
+            (118, 1, x+sign*49, y), (118, 1, x, y),
+            (118, .85, x+sign*49, y+13), (118, 1, x+sign*49, y+13)]
 
 
 def point(camera, longitude, latitude):
@@ -38,6 +39,8 @@ def point(camera, longitude, latitude):
     x = cos(lat)*sin(lon)
     y = sin(lat)*cos(tilt) - cos(lat)*cos(lon)*sin(tilt)
     z = sin(lat)*sin(tilt) + cos(lat)*cos(lon)*cos(tilt)
+    if d == 1:
+        return np.array([1278 + 1278*atan2(x,z)/a, 589 - 1278*asinh(y/hypot(x,z))/a])
     scale = 1278/(half*(d*hypot(x, z)+z))
     return np.array([1278 + x*scale, 589 - y*scale])
 
@@ -63,6 +66,13 @@ def fit(reference, target, origin, center, initial, radius):
     yy, xx = np.mgrid[-radius:radius:2, -radius:radius:2]
     keep = xx**2 + yy**2 < radius**2
     points = np.array([xx[keep], yy[keep]])
+    # Only blur the two small windows involved in the fit, with room for the kernel.
+    def window(frame, at):
+        offset = np.maximum(0, np.floor(at).astype(int) - 3*radius)
+        x0,y0 = offset
+        return frame[y0:y0+6*radius,x0:x0+6*radius], at-offset
+    reference, origin = window(reference, origin)
+    target, center = window(target, center)
     params = np.r_[initial.flatten(), 0., 0.]
     for sigma in (2.8, 1.):
         a = ndimage.map_coordinates(ndimage.gaussian_filter(reference, sigma),
@@ -88,14 +98,17 @@ def run(folder):
     table = csv.writer(sys.stdout)
     table.writerow(['scene','preset','x','y','radius','horizontal','vertical',
                     'ratio','axis_ratio','shear_deg','correlation'])
-    for scene, radius in [('stage',56), ('street',46)]:
+    for scene, radius in [('stage',56), ('street',46), ('desk',52), ('group',48), ('hall',52)]:
         views = presets(scene)
         lon, lat = views[1][2:]
-        ref = read(files[scene+'-1'])
-        origin = point(views[1],lon,lat)
+        refs = {i:read(files[f'{scene}-{i}']) for i in (1,5)}
         for i, p in enumerate(views):
+            # Compare each mode to its own center to separate zoom from edge distortion.
+            base = 5 if p[1] == 1 else 1
+            ref = refs[base]
+            origin = point(views[base],lon,lat)
             center = point(p,lon,lat)
-            init = jacobian(p,lon,lat) @ np.linalg.inv(jacobian(views[1],lon,lat))
+            init = jacobian(p,lon,lat) @ np.linalg.inv(jacobian(views[base],lon,lat))
             frame = read(files[f'{scene}-{i}'])
             for r in (radius, radius-10, radius+10):
                 matrix, corr = fit(ref, frame, origin, center, init, r)
