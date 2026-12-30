@@ -1,0 +1,25 @@
+name: VRFlow Portraits
+on:
+  push:
+    branches: [ios-native]
+    paths: ['tests/portraits/*.sh', 'tests/portraits/*.swift', '.github/workflows/portrait-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -qq ffmpeg
+      - run: bash tests/portraits/sources.sh
+      - run: bash tests/portraits/inspect.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sample-inspection
+          path: sim-result
+          retention-days: 3
