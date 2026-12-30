@@ -4,7 +4,7 @@ mkdir -p sim-result
 xcodebuild -version | tee sim-result/platform.txt
 runtime=$(xcrun simctl list runtimes available -j | python3 -c '
 import json,sys
-rs=[r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and int(r["version"].split(".")[0])==18 and "SimRuntime.iOS-" in r["identifier"]]
+rs=[r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and "SimRuntime.iOS-" in r["identifier"]]
 print(max(rs,key=lambda r:tuple(map(int,r["version"].split("."))))["identifier"])')
 id=$(xcrun simctl create VRFlowTest com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro "$runtime")
 echo "VRTEST iPhone 15 Pro $runtime $id" | tee -a sim-result/platform.txt

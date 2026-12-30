@@ -11,18 +11,6 @@ final class SmokeTests: XCTestCase {
         add(attachment)
         let image = shot.image
         print("VRTEST \(label) \(image.size)")
-        if label != "02-picker" {
-            let scale = 360 / max(image.size.width,image.size.height)
-            let size = CGSize(width:image.size.width*scale, height:image.size.height*scale)
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = 1
-            let thumb = UIGraphicsImageRenderer(size:size,format:format).image { _ in
-                image.draw(in:CGRect(origin:.zero,size:size))
-            }
-            if let data = thumb.jpegData(compressionQuality:0.62) {
-                print("VRSHOT " + label + " " + data.base64EncodedString())
-            }
-        }
         return image
     }
 
@@ -72,11 +60,66 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 15))
         _ = capture("01-home")
         open.tap()
-        Thread.sleep(forTimeInterval: 2)
+        let picker = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label IN %@", ["Cancel","取消","Browse","浏览","Recents","最近项目","On My iPhone","我的 iPhone"]
+        )).firstMatch
+        let appeared = picker.waitForExistence(timeout: 25)
+        Thread.sleep(forTimeInterval: 1)
         _ = capture("02-picker")
+        if !appeared { print("VRTEST picker details " + String(app.debugDescription.prefix(3000))) }
+        XCTAssertTrue(appeared)
         XCTAssertTrue(app.state == .runningForeground)
         XCTAssertFalse(open.isHittable)
         app.terminate()
+    }
+
+    @MainActor
+    func testPanZoomAndReset() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--fixture"]
+        app.launch()
+        XCTAssertTrue(app.buttons["暂停"].waitForExistence(timeout: 15))
+        expectColor("gesture-start",0)
+        app.buttons["暂停"].tap()
+        XCTAssertTrue(app.buttons["播放"].waitForExistence(timeout: 5))
+        let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.68, dy: 0.52))
+        // Ignore controls, status bar and the home indicator.
+        @MainActor func grid(_ name: String) -> [UInt8] {
+            Thread.sleep(forTimeInterval: 0.7)
+            let screen = capture(name)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let sample = UIGraphicsImageRenderer(size: CGSize(width: 160,height: 40), format: format).image { _ in
+                screen.draw(in: CGRect(x: -20,y: -30,width: 200,height: 100))
+            }
+            var result = [UInt8](repeating: 0,count: 160*40)
+            result.withUnsafeMutableBytes { raw in
+                let c = CGContext(data: raw.baseAddress,width: 160,height: 40,bitsPerComponent: 8,
+                                  bytesPerRow: 160,space: CGColorSpaceCreateDeviceGray(),bitmapInfo: 0)!
+                c.draw(sample.cgImage!, in: CGRect(x: 0,y: 0,width: 160,height: 40))
+            }
+            return result
+        }
+        func delta(_ a: [UInt8], _ b: [UInt8]) -> Int {
+            zip(a,b).filter { abs(Int($0.0) - Int($0.1)) > 12 }.count
+        }
+        let base = grid("gesture-base")
+        center.press(forDuration: 0.12, thenDragTo: end)
+        let moved = grid("gesture-pan")
+        app.pinch(withScale: 1.5, velocity: 1)
+        let zoomed = grid("gesture-zoom")
+        center.doubleTap()
+        let reset = grid("gesture-reset")
+        let pan = delta(base,moved), zoom = delta(moved,zoomed), rest = delta(base,reset)
+        print("VRTEST gesture grid changed pixels /6400 pan=\(pan) zoom=\(zoom) reset=\(rest)")
+        XCTAssertGreaterThan(pan, 80)
+        XCTAssertGreaterThan(zoom, 80)
+        XCTAssertLessThan(rest, 40)
+        app.terminate()
+        XCUIDevice.shared.orientation = .portrait
     }
 
     @MainActor
@@ -160,7 +203,7 @@ extension SmokeTests {
         let bar = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "播放进度")).firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["播放"].waitForExistence(timeout: 5))
-        for (n,x) in [0.8,0.16,0.7,0.25].enumerated() {
+        for (n,x) in [0.8,0.16,0.7,0.25,0.88,0.06,0.65,0.2].enumerated() {
             bar.coordinate(withNormalizedOffset: CGVector(dx: x,dy: 0.5)).tap()
             expectColor("8k-seek-\(n)",x>0.5 ? 1 : 0)
             print("VRTEST 8K position \(bar.value as? String ?? "-")")
