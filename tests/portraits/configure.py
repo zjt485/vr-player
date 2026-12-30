@@ -25,7 +25,7 @@ text = text[:idx] + '''                model.open(url)
                 applyPreset()
 ''' + text[idx+len('                model.open(url)'):]
 code = Path('tests/portraits/Camera.swift').read_text()
-text = text.replace('    @State private var picking',code+'\\n    @State private var picking')
+text = text.replace('    @State private var picking',code+'    @State private var picking')
 text = text.replace('        .tint(mint)','''        .overlay {
             if preset >= 0 {
                 Button(action: { preset = (preset + 1) % cameras.count; applyPreset() }) {

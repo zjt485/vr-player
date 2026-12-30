@@ -25,7 +25,7 @@ jobs:
           retention-days: 3
   portraits:
     needs: sources
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 28
     steps:
       - uses: actions/checkout@v6
