@@ -9,6 +9,7 @@ using namespace metal;
 using std::atan2;
 using std::cos;
 using std::sin;
+using std::sinh;
 using std::sqrt;
 using std::tan;
 #endif
@@ -22,13 +23,27 @@ constexpr float pi = 3.14159265358979323846f;
 struct UV { float u, v; };
 struct Ray { float x, y, z; };
 
-// d=0 is rectilinear, d=1 is the standard Panini projection.
+// Keep the original Panini settings through 85%. At 100% use Mercator:
+// longitude is linear, vertical slope is sinh(latitude's Mercator coordinate).
+// Equal angular scales locally, with magnification independent of longitude.
 // Use the long edge for FOV, so rotating to portrait doesn't stretch people.
 inline Ray unproject(float x, float y, float halfAngle, float d) {
+    if (d >= 1.f) {
+        float lon = x * halfAngle;
+        return {sin(lon), sinh(y * halfAngle), cos(lon)};
+    }
     float edge = sin(halfAngle) / (d + cos(halfAngle));
     float k = x * edge;
     float c = (sqrt(1 + k*k*(1 - d*d)) - k*k*d) / (1 + k*k);
-    return { k*(d+c), y*edge*(d+c), c };
+    Ray a = {k*(d+c), y*edge*(d+c), c};
+    if (d <= 0.85f) return a;
+    // Blend unit horizontal directions, then normalize to preserve slope.
+    float t = (d - 0.85f) / (1.f - 0.85f);
+    float lon = x * halfAngle;
+    float sx = a.x + t * (sin(lon) - a.x);
+    float sz = a.z + t * (cos(lon) - a.z);
+    float norm = sqrt(sx*sx + sz*sz);
+    return {sx/norm, a.y + t * (sinh(y * halfAngle) - a.y), sz/norm};
 }
 
 inline Ray rotate(Ray a, float cy, float sy, float cp, float sp) {

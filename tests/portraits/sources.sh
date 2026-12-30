@@ -14,3 +14,6 @@ fetch() {
 fetch festival 'b/b4/Dakota_Johnson%2C_Paul_Mescal%2C_Maggie_Gyllenhaal_%28VR180%29_-_The_Lost_Daughter_-_MVFF.webm' || echo 'Festival sample unavailable'
 fetch chicago '2/2c/360_degree_video%2C_view_in_app_-_2017.Jan.21_-_Chicago_Women%27s_March.webm' || echo 'Chicago sample unavailable'
 test -s sim-result/hashes.txt
+fetch desk b/b4/Wikimania_2016_Hackathon_360.webm
+fetch group c/c2/Wikimania_2016_Wikidata_meetup.webm
+fetch hall c/cd/Part_of_State_of_Video_2017.webm

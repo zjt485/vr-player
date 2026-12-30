@@ -24,6 +24,8 @@ text = text[:idx] + '''                model.open(url)
                 preset = 0
                 applyPreset()
 ''' + text[idx+len('                model.open(url)'):]
+text = text.replace('let movie = ProcessInfo.processInfo.arguments.contains("--8k") ? "wide" : "stereo"',
+                    'let movie = ProcessInfo.processInfo.environment["TEST_MOVIE"] ?? "stereo"')
 code = Path('tests/portraits/Camera.swift').read_text()
 text = text.replace('    @State private var picking',code+'    @State private var picking')
 text = text.replace('        .tint(mint)','''        .overlay {

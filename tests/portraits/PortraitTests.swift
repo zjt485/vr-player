@@ -4,9 +4,10 @@ final class PortraitTests: XCTestCase {
     func testPeople() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeLeft
-        for name in ["stage","street"] {
+        for (name, movie) in [("stage","stereo"),("street","wide"),("desk","desk"),("group","group"),("hall","hall")] {
             let app = XCUIApplication()
-            app.launchArguments = name == "stage" ? ["--fixture"] : ["--fixture", "--8k"]
+            app.launchArguments = ["--fixture"]
+            app.launchEnvironment["TEST_MOVIE"] = movie
             app.launch()
             for i in 0..<8 {
                 let next = app.buttons["camera-\(i)"]

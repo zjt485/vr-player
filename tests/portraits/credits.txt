@@ -1,8 +1,16 @@
 Test-only visual excerpts and screenshots, trimmed, muted and reprojected for comparison.
-Both sources distributed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
+The first two sources distributed under CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).
 
 Kevin Kunze — Dakota Johnson, Paul Mescal, Maggie Gyllenhaal (VR180) - The Lost Daughter - MVFF
 https://commons.wikimedia.org/wiki/File:Dakota_Johnson,_Paul_Mescal,_Maggie_Gyllenhaal_(VR180)_-_The_Lost_Daughter_-_MVFF.webm
 
 LifeOpenSourced dotcom — 360 degree video, view in app - 2017.Jan.21 - Chicago Women's March
 https://commons.wikimedia.org/wiki/File:360_degree_video,_view_in_app_-_2017.Jan.21_-_Chicago_Women%27s_March.webm
+
+Jan Ainali — CC BY-SA 4.0, including the modified desk and group excerpts and screenshots
+https://creativecommons.org/licenses/by-sa/4.0/
+https://commons.wikimedia.org/wiki/File:Wikimania_2016_Hackathon_360.webm
+https://commons.wikimedia.org/wiki/File:Wikimania_2016_Wikidata_meetup.webm
+
+Jan Ainali — CC BY 3.0 (hall), https://creativecommons.org/licenses/by/3.0/
+https://commons.wikimedia.org/wiki/File:Part_of_State_of_Video_2017.webm

@@ -1,19 +1,23 @@
     @State private var preset = -1
     private var cameras: [(Double,Double,Double,Double)] {
         // long-edge FOV, Panini d, yaw, pitch. The same person moves from center to edge.
-        let street = ProcessInfo.processInfo.arguments.contains("--8k")
-        let x = street ? 9.0 : -20.0
-        let y = street ? -21.0 : 6.0
-        let sign = street ? -1.0 : 1.0
+        let x, y, sign: Double
+        switch ProcessInfo.processInfo.environment["TEST_MOVIE"] {
+        case "wide": (x,y,sign) = (9,-21,-1)
+        case "desk": (x,y,sign) = (0,-17,1)
+        case "group": (x,y,sign) = (0,3,-1)
+        case "hall": (x,y,sign) = (-10,-9,1)
+        default: (x,y,sign) = (-20,6,1)
+        }
         return [
             (118,0.85,0,0),
             (118,0.85,x,y),
             (118,0.85,x + sign*49,y),
             (118,0.00,x + sign*49,y),
             (118,1.00,x + sign*49,y),
-            (145,0.85,x + sign*61,y),
+            (118,1.00,x,y),
             (118,0.85,x + sign*49,y + 13),
-            (100,1.00,x + sign*39,y)
+            (118,1.00,x + sign*49,y + 13)
         ]
     }
 

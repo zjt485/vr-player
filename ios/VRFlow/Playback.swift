@@ -13,7 +13,7 @@ struct Viewpoint: Equatable {
     var source = Source.vr180
     var eye = Eye.left
     var fov = 118.0
-    var panini = 0.85
+    var panini = 1.0
     var lens = 180.0
     var yaw = 0.0
     var pitch = 0.0
