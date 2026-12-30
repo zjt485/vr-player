@@ -254,3 +254,9 @@
 [构建 52582196333](https://github.com/zjt485/vr-player/actions/runs/52582196333) 在 macOS 15、Xcode 16.4 上通过投影和 Swift 定位队列测试，`bash ios/build.sh` 成功生成 arm64 Release 包，检查了可执行文件架构、Info.plist、default.metallib 和 ZIP 完整性。代码为 83ad07b。[下载本次未签名安装包](https://github.com/zjt485/vr-player/actions/runs/52582196333/artifacts/18171086784)，解压得到的 VRFlow.ipa 的 SHA-256 为 `df95d401bef54e47e88a57279c8f35ad79ceb37340b77220b0ea09b38b16d7e0`。产物保留 14 天。
 
 下一步是个人签名安装后，实测同一台 iPhone 上的原片、VR180 和鱼眼模式。未验证实际安装、长 HEVC 播放、真机拖动延迟、温度和内存峰值。没有合并 main 或变动 Pages。
+
+## 2026-12-30 · iPhone 15 Pro 模拟器
+
+- [测试记录和复跑方法](ios/SIMULATOR.md)。建立独立工作流。iOS 18.6 的常规与 8K 播放均通过，选择器旧检查过早失败，查看录屏后改用实际控件等待。
+- [最终回归 52682850321](https://github.com/zjt485/vr-player/actions/runs/52682850321) 在 iOS 26.2、Xcode 16.4 上全部 4 项通过，检查 26 张截图。8K 16 秒合成片完成 8 次暂停定位及恢复，另有界面启动、选择器、环视缩放、拖动、横竖屏和左右眼投影检查。本轮没有修改播放器运行代码。
+- 下一步是真机从外部文件选择实际长片，测 HEVC、拖动耗时、边缘形变、长时发热和内存。模拟器结果不作为真机性能承诺。
